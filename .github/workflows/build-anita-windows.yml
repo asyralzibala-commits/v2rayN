@@ -162,7 +162,7 @@ jobs:
               "anita-ui/release/AnitaVPN_Portable_$tag.zip" `
               "anita-ui/release/AnitaVPN_Setup_$tag.exe" `
               --title "Anita VPN $tag (PattN Engine)" `
-              --notes "Anita VPN $tag: fixes Xray v26.12.22 startup failure by migrating outbounds to the flat settings schema, prevents TUN DNS loops for domain servers, and improves connection error diagnostics. Built with the Obsidian & Gold Material 3 Expressive UI, reliable one-shot self-updater, patterniha/PattN ($env:PATTEN_TAG) engine, and TLS Fragment support." `
+              --notes "Anita VPN ${tag} - fixes Xray v26.12.22 startup failure by migrating outbounds to the flat settings schema, prevents TUN DNS loops for domain servers, fixes Simple View Advanced button layout/visibility, and improves connection error diagnostics. Built with the Obsidian & Gold Material 3 Expressive UI, reliable one-shot self-updater, patterniha/PattN ($env:PATTEN_TAG) engine, and TLS Fragment support." `
               --repo ${{ github.repository }}
           } else {
             gh release upload $tag `

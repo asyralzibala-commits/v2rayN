@@ -229,8 +229,8 @@ class AnitaVPNApp(ctk.CTk):
 
         is_adv_init = bool(self.settings.get("advanced_mode", False))
         self.title(tr("app_title", version=CURRENT_VERSION))
-        self.geometry("740x780" if is_adv_init else "440x740")
-        self.minsize(410, 680)
+        self.geometry("740x760" if is_adv_init else "440x680")
+        self.minsize(400, 600)
         self.configure(fg_color=BG_DARK)
         self.after(10, lambda: _apply_dark_titlebar(self))
 
@@ -266,31 +266,31 @@ class AnitaVPNApp(ctk.CTk):
     def _init_expressive_assets(self):
         logo_path = self._find_logo_path()
 
-        # 1. Top circular Anita gold logo medallion (124x124, idle gold & connected emerald glow)
+        # 1. Top circular Anita gold logo medallion (104x104, idle gold & connected emerald glow)
         medallion_pil = render_circle_logo(
-            124,
+            104,
             bg_color=ACCENT_YELLOW,
             logo_path=logo_path,
             output_scale=2,
             glow_color=ACCENT_YELLOW,
         )
         medallion_conn_pil = render_circle_logo(
-            124,
+            104,
             bg_color=ACCENT_YELLOW,
             logo_path=logo_path,
             ring_color=ACCENT_GREEN,
             output_scale=2,
             glow_color=ACCENT_GREEN,
         )
-        self.img_logo_medallion = ctk.CTkImage(light_image=medallion_pil, dark_image=medallion_pil, size=(124, 124))
+        self.img_logo_medallion = ctk.CTkImage(light_image=medallion_pil, dark_image=medallion_pil, size=(104, 104))
         self.img_logo_medallion_connected = ctk.CTkImage(
-            light_image=medallion_conn_pil, dark_image=medallion_conn_pil, size=(124, 124)
+            light_image=medallion_conn_pil, dark_image=medallion_conn_pil, size=(104, 104)
         )
 
-        # 2. Squircle "Choose configuration / link" (304x60, sculpted obsidian glass)
+        # 2. Squircle "Choose configuration / link" (300x54, sculpted obsidian glass)
         sq_norm = render_squircle(
-            304,
-            60,
+            300,
+            54,
             fill="#181511",
             fill_bottom="#12100D",
             border_color="#352E23",
@@ -299,8 +299,8 @@ class AnitaVPNApp(ctk.CTk):
             highlight=True,
         )
         sq_hov = render_squircle(
-            304,
-            60,
+            300,
+            54,
             fill="#221E18",
             fill_bottom="#181511",
             border_color=ACCENT_YELLOW,
@@ -308,14 +308,14 @@ class AnitaVPNApp(ctk.CTk):
             output_scale=2,
             highlight=True,
         )
-        self.img_squircle = ctk.CTkImage(light_image=sq_norm, dark_image=sq_norm, size=(304, 60))
-        self.img_squircle_hover = ctk.CTkImage(light_image=sq_hov, dark_image=sq_hov, size=(304, 60))
+        self.img_squircle = ctk.CTkImage(light_image=sq_norm, dark_image=sq_norm, size=(300, 54))
+        self.img_squircle_hover = ctk.CTkImage(light_image=sq_hov, dark_image=sq_hov, size=(300, 54))
 
-        # 3. Hero scalloped starburst Connect button (204x204) — 24 rotating frames for smooth connecting animation
+        # 3. Hero scalloped starburst Connect button (180x180) — 24 rotating frames for smooth connecting animation
         self.img_star_frames = []
         for i in range(24):
             frame_pil = render_starburst(
-                204,
+                180,
                 fill=ACCENT_YELLOW,
                 fill_top="#FFE866",
                 fill_bottom="#E0A200",
@@ -326,10 +326,10 @@ class AnitaVPNApp(ctk.CTk):
                 glow_color=ACCENT_YELLOW,
                 inner_ring=True,
             )
-            self.img_star_frames.append(ctk.CTkImage(light_image=frame_pil, dark_image=frame_pil, size=(204, 204)))
+            self.img_star_frames.append(ctk.CTkImage(light_image=frame_pil, dark_image=frame_pil, size=(180, 180)))
 
         star_hov = render_starburst(
-            204,
+            180,
             fill="#FFE14D",
             fill_top="#FFF08A",
             fill_bottom="#F0B400",
@@ -340,10 +340,10 @@ class AnitaVPNApp(ctk.CTk):
             glow_color=ACCENT_YELLOW,
             inner_ring=True,
         )
-        self.img_star_hover = ctk.CTkImage(light_image=star_hov, dark_image=star_hov, size=(204, 204))
+        self.img_star_hover = ctk.CTkImage(light_image=star_hov, dark_image=star_hov, size=(180, 180))
 
         star_conn = render_starburst(
-            204,
+            180,
             fill=ACCENT_GREEN,
             fill_top="#4AE68B",
             fill_bottom="#1CA654",
@@ -357,7 +357,7 @@ class AnitaVPNApp(ctk.CTk):
             inner_ring=True,
         )
         star_conn_hov = render_starburst(
-            204,
+            180,
             fill="#3AD97E",
             fill_top="#64F0A0",
             fill_bottom="#22B861",
@@ -370,13 +370,13 @@ class AnitaVPNApp(ctk.CTk):
             glow_color=ACCENT_GREEN_HOVER,
             inner_ring=True,
         )
-        self.img_star_connected = ctk.CTkImage(light_image=star_conn, dark_image=star_conn, size=(204, 204))
-        self.img_star_connected_hover = ctk.CTkImage(light_image=star_conn_hov, dark_image=star_conn_hov, size=(204, 204))
+        self.img_star_connected = ctk.CTkImage(light_image=star_conn, dark_image=star_conn, size=(180, 180))
+        self.img_star_connected_hover = ctk.CTkImage(light_image=star_conn_hov, dark_image=star_conn_hov, size=(180, 180))
 
-        # 4. Pinched hourglass "Advanced" button (196x54)
+        # 4. Pinched hourglass "Advanced" button (196x48)
         pp_norm = render_pinched_pill(
             196,
-            54,
+            48,
             fill="#16130F",
             fill_bottom="#110F0C",
             border_color="#332D22",
@@ -387,7 +387,7 @@ class AnitaVPNApp(ctk.CTk):
         )
         pp_hov = render_pinched_pill(
             196,
-            54,
+            48,
             fill="#211D17",
             fill_bottom="#171410",
             border_color=ACCENT_YELLOW,
@@ -396,8 +396,8 @@ class AnitaVPNApp(ctk.CTk):
             output_scale=2,
             highlight=True,
         )
-        self.img_pinched = ctk.CTkImage(light_image=pp_norm, dark_image=pp_norm, size=(196, 54))
-        self.img_pinched_hover = ctk.CTkImage(light_image=pp_hov, dark_image=pp_hov, size=(196, 54))
+        self.img_pinched = ctk.CTkImage(light_image=pp_norm, dark_image=pp_norm, size=(196, 48))
+        self.img_pinched_hover = ctk.CTkImage(light_image=pp_hov, dark_image=pp_hov, size=(196, 48))
 
     def _is_rtl(self):
         return get_language() == "fa"
@@ -561,13 +561,13 @@ class AnitaVPNApp(ctk.CTk):
             self._active_adv_tab = tab_key
         self.settings["advanced_mode"] = True
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings={"advanced_mode": True})
-        self.geometry("740x780")
+        self.geometry("740x760")
         self.setup_ui()
 
     def _switch_to_simple(self):
         self.settings["advanced_mode"] = False
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings={"advanced_mode": False})
-        self.geometry("440x740")
+        self.geometry("440x680")
         self.setup_ui()
 
     def _format_simple_sub_status(self):
@@ -608,18 +608,60 @@ class AnitaVPNApp(ctk.CTk):
         stack = ctk.CTkFrame(self.content, fg_color=BG_DARK)
         stack.pack(expand=True, fill="both")
 
+        # Pack bottom controls FIRST so Config & Advanced are always reserved and never clipped off-screen
+        bottom_bar = ctk.CTkFrame(stack, fg_color=BG_DARK)
+        bottom_bar.pack(side="bottom", fill="x", pady=(6, 4))
+
+        # 6. Squircle Config / Link Picker Button
+        subs = self.data.get("subscriptions", [])
+        total_nodes = len(get_combined_servers(subs, "all"))
+        cfg_label = tr("btn_choose_config")
+        if total_nodes > 0:
+            cfg_label = f"{cfg_label} ({total_nodes})"
+
+        self.config_btn = ExpressiveShapeButton(
+            bottom_bar,
+            text=cfg_label,
+            image=self.img_squircle,
+            hover_image=self.img_squircle_hover,
+            width=300,
+            height=54,
+            font=ui_font(13, "bold"),
+            text_color=TEXT_PRIMARY,
+            command=self.open_config_picker_modal,
+        )
+        self.config_btn.pack(pady=(0, 10))
+
+        # 7. Pinched Hourglass Advanced Button
+        self.advanced_btn = ExpressiveShapeButton(
+            bottom_bar,
+            text=tr("btn_advanced"),
+            image=self.img_pinched,
+            hover_image=self.img_pinched_hover,
+            width=196,
+            height=48,
+            font=ui_font(13, "bold"),
+            text_color=ACCENT_YELLOW,
+            command=self._switch_to_advanced,
+        )
+        self.advanced_btn.pack(pady=(0, 4))
+
+        # Hero area fills the remaining space above bottom_bar
+        hero_area = ctk.CTkFrame(stack, fg_color=BG_DARK)
+        hero_area.pack(side="top", fill="both", expand=True)
+
         # 1. Top Circular Anita Gold Medallion (swaps to emerald ring/glow when connected)
         logo_img = self.img_logo_medallion_connected if self.is_connected else self.img_logo_medallion
-        self.logo_lbl = ctk.CTkLabel(stack, text="", image=logo_img, fg_color="transparent")
-        self.logo_lbl.pack(pady=(18, 8))
+        self.logo_lbl = ctk.CTkLabel(hero_area, text="", image=logo_img, fg_color="transparent")
+        self.logo_lbl.pack(pady=(8, 4))
 
         # 2. Letter-spaced wordmark
         ctk.CTkLabel(
-            stack,
+            hero_area,
             text="A N I T A   V P N",
             font=ui_font(12, "bold"),
             text_color=TEXT_MUTED,
-        ).pack(pady=(0, 10))
+        ).pack(pady=(0, 6))
 
         # 3. Sleek Status Pill Card (dot + crisp label)
         border_col, dot_col, status_color = self._status_visual_state()
@@ -629,16 +671,16 @@ class AnitaVPNApp(ctk.CTk):
             status_text = f"{status_text} • {tr('status_low_speed_badge')}"
 
         self.status_card = ctk.CTkFrame(
-            stack,
+            hero_area,
             fg_color=SURFACE_COLOR,
             corner_radius=18,
             border_width=1,
             border_color=border_col,
         )
-        self.status_card.pack(pady=(0, 6))
+        self.status_card.pack(pady=(0, 4))
 
         pill_inner = ctk.CTkFrame(self.status_card, fg_color="transparent")
-        pill_inner.pack(padx=18, pady=7)
+        pill_inner.pack(padx=18, pady=5)
 
         self.status_dot = ctk.CTkLabel(
             pill_inner,
@@ -658,12 +700,12 @@ class AnitaVPNApp(ctk.CTk):
 
         # 4. Secondary status readout
         self.status_sublabel = ctk.CTkLabel(
-            stack,
+            hero_area,
             text=self._format_simple_sub_status(),
             font=ui_font(12),
             text_color=TEXT_SECONDARY,
         )
-        self.status_sublabel.pack(pady=(2, 22))
+        self.status_sublabel.pack(pady=(2, 10))
 
         # 5. Hero Scalloped Starburst Connect Button
         btn_text = tr("btn_disconnect") if self.is_connected else (tr("btn_cancel") if self.is_connecting else tr("btn_connect"))
@@ -671,51 +713,17 @@ class AnitaVPNApp(ctk.CTk):
         star_hov = self.img_star_connected_hover if self.is_connected else self.img_star_hover
 
         self.connect_btn = ExpressiveShapeButton(
-            stack,
+            hero_area,
             text=btn_text,
             image=star_img,
             hover_image=star_hov,
-            width=204,
-            height=204,
+            width=180,
+            height=180,
             font=ui_font(16, "bold"),
             text_color=TEXT_DARK,
             command=self.toggle_connection,
         )
-        self.connect_btn.pack(pady=(0, 22))
-
-        # 6. Squircle Config / Link Picker Button
-        subs = self.data.get("subscriptions", [])
-        total_nodes = len(get_combined_servers(subs, "all"))
-        cfg_label = tr("btn_choose_config")
-        if total_nodes > 0:
-            cfg_label = f"{cfg_label} ({total_nodes})"
-
-        self.config_btn = ExpressiveShapeButton(
-            stack,
-            text=cfg_label,
-            image=self.img_squircle,
-            hover_image=self.img_squircle_hover,
-            width=304,
-            height=60,
-            font=ui_font(13, "bold"),
-            text_color=TEXT_PRIMARY,
-            command=self.open_config_picker_modal,
-        )
-        self.config_btn.pack(pady=(0, 14))
-
-        # 7. Pinched Hourglass Advanced Button
-        self.advanced_btn = ExpressiveShapeButton(
-            stack,
-            text=tr("btn_advanced"),
-            image=self.img_pinched,
-            hover_image=self.img_pinched_hover,
-            width=196,
-            height=54,
-            font=ui_font(13, "bold"),
-            text_color=ACCENT_YELLOW,
-            command=self._switch_to_advanced,
-        )
-        self.advanced_btn.pack(pady=(0, 12))
+        self.connect_btn.pack(pady=(2, 6))
 
         if self.is_connecting:
             self._start_starburst_animation()
