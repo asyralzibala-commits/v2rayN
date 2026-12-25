@@ -28,12 +28,12 @@ Device-agnostic repository instructions for Antigravity and compatible coding ag
   - `v2rayN/v2rayN` — Windows WPF UI client.
   - `v2rayN/v2rayN.Desktop` — cross-platform Avalonia UI client (Windows/Linux/macOS).
   - `v2rayN/AmazTool`, `v2rayN/GlobalHotKeys`, `v2rayN/ServiceLib.Tests`, `v2rayN/ServiceLib.UdpTest`.
-- **Anita VPN Skin (`anita-ui/`, v2.9.0 — PattN Engine):**
-  - Python + CustomTkinter desktop wrapper/skin (`anita-ui/main.py`, `anita-ui/core/`, `anita-ui/assets/`).
+- **Anita VPN Skin (`anita-ui/`, v3.0.0 — Material 3 Expressive UI + PattN Engine):**
+  - Python + CustomTkinter desktop wrapper/skin (`anita-ui/main.py`, `anita-ui/core/`, `anita-ui/core/shapes.py`, `anita-ui/assets/`).
   - Underlying engine & component auto-updater switched from `2dust/v2rayN` to [`patterniha/PattN`](https://github.com/patterniha/PattN) (`8.0.6-P51`), bundled under `patten/` (`PattN.exe`, `xray.exe`, `sing-box.exe`, `aether.exe`, `mihomo.exe`, `geoip.dat`, `geosite.dat`).
   - Tests: `PYTHONPATH=anita-ui python -m unittest discover -s anita-ui/tests -v`.
-  - Windows CI & packaging: `.github/workflows/build-anita-windows.yml` builds `AnitaVPN_Portable_v2.9.0.zip` and `AnitaVPN_Setup_v2.9.0.exe` (PyInstaller + Inno Setup + bundled `PattN-windows-64.zip`).
+  - Windows CI & packaging: `.github/workflows/build-anita-windows.yml` builds `AnitaVPN_Portable_v3.0.0.zip` and `AnitaVPN_Setup_v3.0.0.exe` (PyInstaller + Inno Setup + bundled `PattN-windows-64.zip`).
 - **Verification & Releases:**
   - .NET tests: `dotnet test --project ./v2rayN/ServiceLib.Tests -c Release` (requires `.NET 10 SDK`; also runs automatically in `.github/workflows/test.yml`).
-  - Anita VPN Windows releases: `.github/workflows/build-anita-windows.yml` (manual `publish_release` option publishes `Anita VPN v2.x.x` / upcoming `v3.0.0`).
-  - Legacy upstream C# builds: `.github/workflows/build-all.yml` and `package-*.sh`. Previous release: `v2.6.0`; current target: `v2.9.0` (PattN Engine).
+  - Anita VPN Windows releases: `.github/workflows/build-anita-windows.yml` (manual `publish_release` option publishes `Anita VPN v3.x.x`).
+  - Legacy upstream C# builds: `.github/workflows/build-all.yml` and `package-*.sh`. Current target/release: `v3.0.0` (Material 3 Expressive UI + PattN Engine).

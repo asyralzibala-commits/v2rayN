@@ -23,7 +23,7 @@ GITHUB_FORK_REPO = "asyralzibala-commits/v2rayN"
 GITHUB_UPSTREAM_REPO = "patterniha/PattN"
 PATTEN_UPSTREAM_REPO = "patterniha/PattN"
 ANITA_RELEASE_REPO = "asyralzibala-commits/v2rayN"
-CURRENT_VERSION = "v2.9.0"
+CURRENT_VERSION = "v3.0.0"
 DEFAULT_PATTEN_TAG = "8.0.6-P51"
 
 
@@ -45,7 +45,7 @@ class SmartDownloader:
         s.headers.update({
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 AnitaVPN/2.9.0"
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 AnitaVPN/3.0.0"
             )
         })
         return s

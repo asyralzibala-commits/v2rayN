@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core import i18n, paths, subscription, updater, vpn
+from core import i18n, paths, shapes, subscription, updater, vpn
 
 
 class TestSubscriptionParser(unittest.TestCase):
@@ -203,13 +203,13 @@ class TestVPNConfigGeneration(unittest.TestCase):
 
 
 class TestUpdaterPathsAndI18n(unittest.TestCase):
-    def test_updater_targets_patten_and_v290(self):
-        self.assertEqual(updater.CURRENT_VERSION, "v2.9.0")
+    def test_updater_targets_patten_and_v300(self):
+        self.assertEqual(updater.CURRENT_VERSION, "v3.0.0")
         self.assertEqual(updater.GITHUB_UPSTREAM_REPO, "patterniha/PattN")
         self.assertEqual(updater.PATTEN_UPSTREAM_REPO, "patterniha/PattN")
         u = updater.AutoUpdater()
         self.assertGreater(u.parse_version("8.0.6-P51"), u.parse_version("8.0.6-P50"))
-        self.assertGreater(u.parse_version("v3.0.0"), u.parse_version("v2.9.0"))
+        self.assertGreater(u.parse_version("v3.1.0"), u.parse_version("v3.0.0"))
 
     def test_paths_prefers_patten_layout(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -235,6 +235,41 @@ class TestUpdaterPathsAndI18n(unittest.TestCase):
         self.assertIn("PattN", i18n.TRANSLATIONS["fa"]["app_title"])
         self.assertIn("PattN", i18n.TRANSLATIONS["en"]["btn_launch_patten"])
         self.assertIn("PattN", i18n.TRANSLATIONS["fa"]["btn_launch_patten"])
+        self.assertIn("btn_choose_config", i18n.TRANSLATIONS["en"])
+        self.assertIn("btn_advanced", i18n.TRANSLATIONS["fa"])
+
+
+class TestExpressiveShapes(unittest.TestCase):
+    def test_scalloped_polygon_geometry(self):
+        pts = shapes.scalloped_polygon_points(100, 100, 80, lobes=10, amplitude=0.11, steps=360)
+        self.assertEqual(len(pts), 360)
+        dists = [((x - 100) ** 2 + (y - 100) ** 2) ** 0.5 for x, y in pts]
+        self.assertAlmostEqual(max(dists), 80 * 1.11, places=1)
+        self.assertAlmostEqual(min(dists), 80 * 0.89, places=1)
+
+    def test_squircle_geometry(self):
+        pts = shapes.squircle_points(286, 72, n=3.8, steps=240)
+        self.assertEqual(len(pts), 240)
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        self.assertAlmostEqual(min(xs), 0.0, places=1)
+        self.assertAlmostEqual(max(xs), 286.0, places=1)
+        self.assertAlmostEqual(min(ys), 0.0, places=1)
+        self.assertAlmostEqual(max(ys), 72.0, places=1)
+
+    def test_pinched_pill_waist(self):
+        pts = shapes.pinched_pill_points(204, 64, pinch=0.10, steps=240)
+        self.assertEqual(len(pts), 240)
+        top_center = min(pts, key=lambda p: abs(p[0] - 102.0) if p[1] < 32 else 999)
+        self.assertGreater(top_center[1], 1.5)  # visible pinch inset at top center
+
+    def test_pillow_renderers_if_available(self):
+        if shapes.Image is None:
+            self.skipTest("Pillow not installed in headless environment")
+        self.assertEqual(shapes.render_circle_logo(132).size, (132, 132))
+        self.assertEqual(shapes.render_squircle(286, 72).size, (286, 72))
+        self.assertEqual(shapes.render_starburst(192).size, (192, 192))
+        self.assertEqual(shapes.render_pinched_pill(204, 64).size, (204, 64))
 
 
 if __name__ == "__main__":
