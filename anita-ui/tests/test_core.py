@@ -221,8 +221,13 @@ class TestVPNConfigGeneration(unittest.TestCase):
         )
         cfg = self.mgr.generate_xray_config(srv, routing_mode="global", enable_fragment=True)
         out = cfg["outbounds"][0]
-        user = out["settings"]["vnext"][0]["users"][0]
-        self.assertNotIn("flow", user)
+        settings = out["settings"]
+        self.assertNotIn("vnext", settings)
+        self.assertEqual(settings["address"], "cdn.example.com")
+        self.assertEqual(settings["port"], 443)
+        self.assertEqual(settings["id"], "uid")
+        self.assertEqual(settings["encryption"], "none")
+        self.assertNotIn("flow", settings)
         self.assertEqual(out["streamSettings"]["network"], "ws")
         self.assertEqual(out["streamSettings"]["wsSettings"]["path"], "/ws")
         self.assertEqual(out["streamSettings"]["wsSettings"]["host"], "cdn.example.com")
@@ -241,7 +246,9 @@ class TestVPNConfigGeneration(unittest.TestCase):
             "transport": {"type": "tcp"},
         }
         cfg_plain = self.mgr.generate_xray_config(srv_plain)
-        self.assertNotIn("flow", cfg_plain["outbounds"][0]["settings"]["vnext"][0]["users"][0])
+        plain_settings = cfg_plain["outbounds"][0]["settings"]
+        self.assertNotIn("vnext", plain_settings)
+        self.assertNotIn("flow", plain_settings)
 
         srv_http = {
             "type": "vless",
@@ -253,7 +260,9 @@ class TestVPNConfigGeneration(unittest.TestCase):
             "tls": {"enabled": True, "server_name": "a.com"},
         }
         cfg_http = self.mgr.generate_xray_config(srv_http)
-        self.assertNotIn("flow", cfg_http["outbounds"][0]["settings"]["vnext"][0]["users"][0])
+        http_settings = cfg_http["outbounds"][0]["settings"]
+        self.assertNotIn("vnext", http_settings)
+        self.assertNotIn("flow", http_settings)
 
     def test_xray_transports_grpc_httpupgrade_xhttp(self):
         for net, key in (("grpc", "grpcSettings"), ("httpupgrade", "httpupgradeSettings"), ("xhttp", "xhttpSettings")):
@@ -276,9 +285,70 @@ class TestVPNConfigGeneration(unittest.TestCase):
         )
         cfg = self.mgr.generate_xray_config(srv)
         out = cfg["outbounds"][0]
-        self.assertEqual(out["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
+        settings = out["settings"]
+        self.assertNotIn("vnext", settings)
+        self.assertEqual(settings["address"], "1.2.3.4")
+        self.assertEqual(settings["port"], 443)
+        self.assertEqual(settings["id"], "uid")
+        self.assertEqual(settings["encryption"], "none")
+        self.assertEqual(settings["flow"], "xtls-rprx-vision")
         self.assertEqual(out["streamSettings"]["security"], "reality")
         self.assertEqual(out["streamSettings"]["realitySettings"]["publicKey"], "K")
+
+    def test_xray_flat_outbounds_vmess_trojan_shadowsocks(self):
+        vmess = {
+            "type": "vmess",
+            "server": "vm.example.com",
+            "server_port": 443,
+            "uuid": "22222222-2222-2222-2222-222222222222",
+            "alter_id": 0,
+            "security": "chacha20-poly1305",
+            "tls": {"enabled": True, "server_name": "vm.example.com"},
+        }
+        vm_out = self.mgr.generate_xray_config(vmess)["outbounds"][0]
+        self.assertNotIn("vnext", vm_out["settings"])
+        self.assertNotIn("servers", vm_out["settings"])
+        self.assertNotIn("alterId", vm_out["settings"])
+        self.assertEqual(vm_out["settings"], {
+            "address": "vm.example.com",
+            "port": 443,
+            "id": "22222222-2222-2222-2222-222222222222",
+            "security": "chacha20-poly1305",
+        })
+
+        trojan = {
+            "type": "trojan",
+            "server": "tr.example.com",
+            "server_port": 443,
+            "password": "secret",
+            "tls": {"enabled": True, "server_name": "tr.example.com"},
+        }
+        tr_out = self.mgr.generate_xray_config(trojan)["outbounds"][0]
+        self.assertNotIn("vnext", tr_out["settings"])
+        self.assertNotIn("servers", tr_out["settings"])
+        self.assertEqual(tr_out["settings"], {
+            "address": "tr.example.com",
+            "port": 443,
+            "password": "secret",
+        })
+        self.assertIn("streamSettings", tr_out)
+
+        ss = {
+            "type": "shadowsocks",
+            "server": "ss.example.com",
+            "server_port": 8388,
+            "method": "aes-256-gcm",
+            "password": "pw",
+        }
+        ss_out = self.mgr.generate_xray_config(ss)["outbounds"][0]
+        self.assertNotIn("vnext", ss_out["settings"])
+        self.assertNotIn("servers", ss_out["settings"])
+        self.assertEqual(ss_out["settings"], {
+            "address": "ss.example.com",
+            "port": 8388,
+            "method": "aes-256-gcm",
+            "password": "pw",
+        })
 
     def test_singbox_proxy_config_for_hysteria2_and_tuic_and_metadata_strip(self):
         hy2 = subscription.parse_hysteria2(
@@ -315,7 +385,11 @@ class TestVPNConfigGeneration(unittest.TestCase):
             self.mgr.generate_singbox_proxy_config({"type": "wireguard", "server": "1.2.3.4"})
 
     def test_singbox_tun_config_sniff_order_and_ipv6_bypass(self):
-        cfg = self.mgr.generate_singbox_tun_config(server_ip=["1.2.3.4", "2001:db8::1", "..."], routing_mode="bypass_iran")
+        cfg = self.mgr.generate_singbox_tun_config(
+            server_ip=["1.2.3.4", "2001:db8::1", "..."],
+            routing_mode="bypass_iran",
+            server_host="vpn.example.com",
+        )
         rules = cfg["route"]["rules"]
         self.assertEqual(rules[0], {"action": "sniff"})
         self.assertEqual(rules[1], {"protocol": "dns", "action": "hijack-dns"})
@@ -324,6 +398,10 @@ class TestVPNConfigGeneration(unittest.TestCase):
         self.assertNotIn("detour", dns_local)
         self.assertEqual(cfg["route"]["default_domain_resolver"], "dns-local")
         self.assertTrue(any(r.get("server") == "dns-local" for r in cfg["dns"].get("rules", [])))
+        self.assertIn({"domain": ["vpn.example.com"], "server": "dns-local"}, cfg["dns"]["rules"])
+
+        cfg_ip = self.mgr.generate_singbox_tun_config(server_ip=["1.2.3.4"], server_host="1.2.3.4")
+        self.assertFalse(any("domain" in r for r in cfg_ip["dns"].get("rules", [])))
 
         proc_rule = next(r for r in rules if "process_name" in r)
         self.assertIn("PattN.exe", proc_rule["process_name"])

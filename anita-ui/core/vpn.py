@@ -387,7 +387,9 @@ class VPNManager:
         use_fragment = enable_fragment and stream_settings.get("security") in ("tls", "reality")
 
         if proto == "vless":
-            user_obj = {
+            settings = {
+                "address": server.get("server", ""),
+                "port": _safe_int(server.get("server_port"), 443),
                 "id": server.get("uuid", ""),
                 "encryption": server.get("encryption", "none") or "none",
             }
@@ -399,18 +401,12 @@ class VPNManager:
                 and transport.get("header_type") != "http"
                 and stream_settings.get("security") in ("tls", "reality")
             ):
-                user_obj["flow"] = flow
+                settings["flow"] = flow
 
             outbound = {
                 "protocol": "vless",
                 "tag": "proxy",
-                "settings": {
-                    "vnext": [{
-                        "address": server.get("server", ""),
-                        "port": _safe_int(server.get("server_port"), 443),
-                        "users": [user_obj],
-                    }]
-                },
+                "settings": settings,
                 "streamSettings": stream_settings,
             }
         elif proto == "vmess":
@@ -418,15 +414,10 @@ class VPNManager:
                 "protocol": "vmess",
                 "tag": "proxy",
                 "settings": {
-                    "vnext": [{
-                        "address": server.get("server", ""),
-                        "port": _safe_int(server.get("server_port"), 443),
-                        "users": [{
-                            "id": server.get("uuid", ""),
-                            "alterId": _safe_int(server.get("alter_id"), 0),
-                            "security": server.get("security", "auto") or "auto",
-                        }],
-                    }]
+                    "address": server.get("server", ""),
+                    "port": _safe_int(server.get("server_port"), 443),
+                    "id": server.get("uuid", ""),
+                    "security": server.get("security", "auto") or "auto",
                 },
                 "streamSettings": stream_settings,
             }
@@ -435,12 +426,10 @@ class VPNManager:
                 "protocol": "shadowsocks",
                 "tag": "proxy",
                 "settings": {
-                    "servers": [{
-                        "address": server.get("server", ""),
-                        "port": _safe_int(server.get("server_port"), 8388),
-                        "method": server.get("method", "aes-128-gcm"),
-                        "password": server.get("password", ""),
-                    }]
+                    "address": server.get("server", ""),
+                    "port": _safe_int(server.get("server_port"), 8388),
+                    "method": server.get("method", "aes-128-gcm"),
+                    "password": server.get("password", ""),
                 },
             }
         elif proto == "trojan":
@@ -448,11 +437,9 @@ class VPNManager:
                 "protocol": "trojan",
                 "tag": "proxy",
                 "settings": {
-                    "servers": [{
-                        "address": server.get("server", ""),
-                        "port": _safe_int(server.get("server_port"), 443),
-                        "password": server.get("password", ""),
-                    }]
+                    "address": server.get("server", ""),
+                    "port": _safe_int(server.get("server_port"), 443),
+                    "password": server.get("password", ""),
                 },
                 "streamSettings": stream_settings,
             }
@@ -643,7 +630,7 @@ class VPNManager:
             },
         }
 
-    def generate_singbox_tun_config(self, server_ip=None, routing_mode: str = "global"):
+    def generate_singbox_tun_config(self, server_ip=None, routing_mode: str = "global", server_host: str = None):
         """Generates modern Sing-box 1.12+/1.14+ config bridging TUN (Wintun) to local SOCKS5 port."""
         # sniff MUST precede protocol-based hijack-dns rule so protocol is populated.
         rules = [
@@ -665,6 +652,11 @@ class VPNManager:
         ]
 
         dns_rules = []
+        if server_host:
+            clean_host = str(server_host).strip().strip("[]")
+            if clean_host and _ip_to_cidr(clean_host) is None:
+                dns_rules.append({"domain": [clean_host], "server": "dns-local"})
+
         if routing_mode == "bypass_iran":
             rules.append({"domain_suffix": [".ir"], "outbound": "direct"})
             dns_rules.append({"domain_suffix": [".ir"], "server": "dns-local"})
@@ -893,7 +885,11 @@ class VPNManager:
             # 2. Mode Handling
             if mode == "tun":
                 if is_admin():
-                    tun_cfg = self.generate_singbox_tun_config(server_ip=server_ips, routing_mode=routing_mode)
+                    tun_cfg = self.generate_singbox_tun_config(
+                        server_ip=server_ips,
+                        routing_mode=routing_mode,
+                        server_host=server.get("server", ""),
+                    )
                     with open(self.tun_config, "w", encoding="utf-8") as f:
                         json.dump(tun_cfg, f, indent=2)
 

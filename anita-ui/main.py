@@ -2387,6 +2387,8 @@ class AnitaVPNApp(ctk.CTk):
 
     def _verify_connection(self, cancel_event: threading.Event):
         """Verifies traffic passes through local HTTP proxy 127.0.0.1:10809."""
+        self._last_verify_error = ""
+        last_probe_err = ""
         proxy_handler = urllib.request.ProxyHandler({
             "http": "http://127.0.0.1:10809",
             "https": "http://127.0.0.1:10809",
@@ -2405,11 +2407,14 @@ class AnitaVPNApp(ctk.CTk):
                             return False, False
                         if resp.status in (200, 204):
                             elapsed = time.perf_counter() - t0
+                            self._last_verify_error = ""
                             return True, (elapsed > 4.5 or attempt > 0)
-                except Exception:
+                except Exception as e:
+                    last_probe_err = f"{type(e).__name__}: {e}"
                     continue
             if cancel_event.wait(0.5):
                 return False, False
+        self._last_verify_error = last_probe_err
         return False, False
 
     def _stop_vpn_async(self, on_done=None):
@@ -2511,6 +2516,10 @@ class AnitaVPNApp(ctk.CTk):
                     if my_cancel.is_set() or my_gen != self._conn_gen:
                         break
                     last_err = self.vpn.get_last_error_log()
+                    if not last_err:
+                        probe_err = getattr(self, "_last_verify_error", "")
+                        if probe_err:
+                            last_err = f"Proxy verification failed: {probe_err}"
                 except Exception as e:
                     if my_cancel.is_set() or my_gen != self._conn_gen:
                         break
