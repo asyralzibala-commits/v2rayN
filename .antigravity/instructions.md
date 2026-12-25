@@ -10,10 +10,10 @@
 - **Language & Tone:** Communicate concisely in **Persian (Farsi)** by default, or match the user's language if they write in English.
 
 > [!NOTE]
-> As of `v3.0.2`, the **Anita VPN** Python/CustomTkinter skin in `anita-ui/` features a **Material 3 Expressive** dark/gold UI (`core/shapes.py`) and targets [`patterniha/PattN`](https://github.com/patterniha/PattN) (`8.0.6-P51`) as its bundled engine and upstream auto-update source. Windows Portable & Setup installers are built automatically via `.github/workflows/build-anita-windows.yml` (PyInstaller + Inno Setup + `PattN-windows-64.zip`).
+> As of `v3.1.0`, the **Anita VPN** Python/CustomTkinter skin in `anita-ui/` features a **Material 3 Expressive** dark/gold UI (`core/shapes.py`) and targets [`patterniha/PattN`](https://github.com/patterniha/PattN) (`8.0.6-P51`) as its bundled engine and upstream auto-update source. Windows Portable & Setup installers are built automatically via `.github/workflows/build-anita-windows.yml` (PyInstaller + Inno Setup + `PattN-windows-64.zip`).
 
 ## 2. Key Modules
-- `anita-ui/` — **Anita VPN Desktop Skin (`v3.0.2`, Material 3 Expressive UI + PattN Engine):**
+- `anita-ui/` — **Anita VPN Desktop Skin (`v3.1.0`, Material 3 Expressive UI + PattN Engine):**
   - `main.py` — CustomTkinter GUI (Expressive Simple View with circular logo medallion, squircle config/link picker modal, rotating scalloped starburst Connect button, pinched hourglass Advanced button + 5-tab Advanced View, EN/FA toggle, TLS Fragment & TUN/Proxy toggles, tray icon).
   - `core/` — `shapes.py`, `paths.py`, `i18n.py`, `subscription.py`, `vpn.py` (Xray + Sing-box 1.12+ TUN + Hysteria2/TUIC direct + TLS Fragment + diagnostics), `updater.py` (`patterniha/PattN`), `ping.py`, `admin.py`.
   - `assets/` — Brand icons and logos (`logo.png`, `app.ico`, previews).
@@ -30,7 +30,7 @@
   - `v2rayN/Directory.Build.props` & `v2rayN/Directory.Packages.props` — Version (`7.25.5` at setup), target framework, and central NuGet package versions.
 
 ## 3. Packaging & GitHub Actions Workflows (`.github/workflows/`)
-- `build-anita-windows.yml` — Runs `anita-ui/tests`, builds `AnitaVPN.exe` with PyInstaller, bundles `PattN-windows-64.zip` from `patterniha/PattN`, packages `AnitaVPN_Portable_v3.0.2.zip` & `AnitaVPN_Setup_v3.0.2.exe`, and optionally publishes a GitHub Release (`workflow_dispatch` with `publish_release: true`).
+- `build-anita-windows.yml` — Runs `anita-ui/tests`, builds `AnitaVPN.exe` with PyInstaller, bundles `PattN-windows-64.zip` from `patterniha/PattN`, packages `AnitaVPN_Portable_v3.1.0.zip` & `AnitaVPN_Setup_v3.1.0.exe`, and optionally publishes a GitHub Release (`workflow_dispatch` with `publish_release: true`).
 - `test.yml` — Runs `dotnet test --project ./v2rayN/ServiceLib.Tests -c Release` on `ubuntu-latest` with `.NET 10.x`.
 - `build-all.yml` — Manual `workflow_dispatch` trigger that dispatches `build-windows.yml`, `build-windows-desktop.yml`, `build-windows-x86.yml`, `build-linux.yml`, and `build-osx.yml`.
 - `package-zip.yml`, `upload-sign.yml`, `pub-key.yml`, `winget-publish.yml` — Packaging and release signing/publishing workflows.

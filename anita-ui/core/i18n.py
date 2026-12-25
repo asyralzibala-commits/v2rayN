@@ -33,6 +33,8 @@ TRANSLATIONS = {
         "btn_advanced": "Advanced",
         "btn_back_simple": "← Simple View",
         "modal_config_title": "Choose Configuration or Add Link",
+        "modal_quick_import_title": "Quick Import Link or Subscription",
+        "modal_server_picker_title": "Server & Subscription",
         "quick_add_placeholder": "Paste subscription URL or vless:// / vmess:// / hy2:// link...",
         "btn_paste_and_add": "📋 Paste & Add",
         "btn_done": "Done",
@@ -95,6 +97,7 @@ TRANSLATIONS = {
         
         # Tab 3: Routing
         "routing_title": "Traffic Routing Rules",
+        "routing_tunnel_title": "Tunnel & Anti-Censorship",
         "routing_global": "🌍 Tunnel Everything (Global VPN - All Apps & Websites)",
         "routing_bypass_iran": "🛡️ Bypass Iran & LAN (Local Iranian services connect directly)",
         "routing_tun_toggle": "🛡️ Full System VPN (TUN Mode / Wintun) — uncheck for System Proxy Only",
@@ -209,6 +212,8 @@ TRANSLATIONS = {
         "btn_advanced": "پیشرفته",
         "btn_back_simple": "نمای ساده →",
         "modal_config_title": "انتخاب سرور یا افزودن لینک",
+        "modal_quick_import_title": "افزودن سریع لینک یا اشتراک",
+        "modal_server_picker_title": "انتخاب سرور و اشتراک",
         "quick_add_placeholder": "لینک اشتراک یا کانفیگ را اینجا بچسبانید...",
         "btn_paste_and_add": "📋 چسباندن و افزودن",
         "btn_done": "تأیید",
@@ -271,6 +276,7 @@ TRANSLATIONS = {
         
         # Tab 3: Routing
         "routing_title": "قوانین مسیریابی ترافیک (Routing Rules)",
+        "routing_tunnel_title": "حالت تونل و عبور از فیلترینگ",
         "routing_global": "🌍 تونل کامل (VPN سراسری - تمام برنامه‌ها و وب‌سایت‌ها)",
         "routing_bypass_iran": "🛡️ دور زدن ایران و شبکه محلی (سایت‌ها و بانک‌های ایرانی بدون VPN باز می‌شوند)",
         "routing_tun_toggle": "🛡️ تونل کامل کل سیستم (حالت TUN / Wintun) — غیرفعال برای حالت فقط پروکسی سیستم",

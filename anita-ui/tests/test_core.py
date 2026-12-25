@@ -391,12 +391,111 @@ class TestUpdaterPathsAndI18n(unittest.TestCase):
             with open(new_bin, "wb") as f:
                 f.write(b"new-binary")
 
-            with patch("core.updater.os.replace", side_effect=OSError("locked")):
+            with patch("core.updater.os.replace", side_effect=OSError("locked")), \
+                 patch("core.updater.time.sleep"):
                 ok = u._safe_replace_binary(target, new_bin, "xray.exe")
             self.assertFalse(ok)
             self.assertTrue(os.path.exists(target))
             with open(target, "rb") as f:
                 self.assertEqual(f.read(), b"old-binary")
+
+    def test_safe_replace_binary_retries_on_transient_lock(self):
+        u = updater.AutoUpdater()
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "xray.exe")
+            new_bin = os.path.join(tmp, "xray_new.exe")
+            with open(target, "wb") as f:
+                f.write(b"old-binary")
+            with open(new_bin, "wb") as f:
+                f.write(b"new-binary")
+
+            real_replace = os.replace
+            calls = {"n": 0}
+
+            def flaky_replace(src, dst):
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise OSError("transient lock")
+                return real_replace(src, dst)
+
+            with patch("core.updater.os.replace", side_effect=flaky_replace), \
+                 patch("core.updater.time.sleep"):
+                ok = u._safe_replace_binary(target, new_bin, "xray.exe")
+            self.assertTrue(ok)
+            self.assertEqual(calls["n"], 3)
+            with open(target, "rb") as f:
+                self.assertEqual(f.read(), b"new-binary")
+
+    def test_get_json_with_mirrors_sends_no_cache_headers(self):
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {"tag_name": "v3.2.0", "assets": []}
+        with patch.object(updater.SmartDownloader, "request_with_fallback", return_value=mock_resp) as mock_req:
+            data = updater.SmartDownloader.get_json_with_mirrors("asyralzibala-commits/v2rayN", official_only=True)
+        self.assertEqual(data["tag_name"], "v3.2.0")
+        mock_req.assert_called_once()
+        _, kwargs = mock_req.call_args
+        headers = kwargs.get("headers") or {}
+        self.assertEqual(headers.get("Cache-Control"), "no-cache")
+
+    def test_launch_update_installer_generates_ps1_and_cmd_safely(self):
+        u = updater.AutoUpdater()
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "userdata")
+            installer_path = os.path.join(tmp, "AnitaVPN_Update_Setup.exe")
+            with open(installer_path, "wb") as f:
+                f.write(b"MZ-fake-installer")
+
+            with patch.object(updater, "get_data_dir", return_value=data_dir), \
+                 patch("core.updater.subprocess.Popen") as mock_popen:
+                ok = u.launch_update_installer(installer_path, target_version="v3.2.0")
+
+            self.assertTrue(ok)
+            ps1_path = os.path.join(tmp, "anita_updater.ps1")
+            cmd_path = os.path.join(tmp, "anita_updater.cmd")
+            self.assertTrue(os.path.isfile(ps1_path))
+            self.assertTrue(os.path.isfile(cmd_path))
+
+            with open(ps1_path, "r", encoding="utf-8-sig") as f:
+                ps1_text = f.read()
+            for needle in (
+                "Start-Process",
+                "-Wait",
+                "ANITA_PARENT_PID",
+                "ReadWrite",
+                "'None'",
+                "Stop-TargetProcesses",
+                "ExitCode",
+                "retrying once",
+                "Relaunching Anita VPN",
+                "ANITA_INSTALLER_PATH",
+                "ANITA_CURRENT_EXE",
+                "ANITA_TARGET_VERSION",
+                "ANITA_TMP_DIR",
+                "ANITA_LOG_FILE",
+                "ANITA_INNO_LOG",
+            ):
+                self.assertIn(needle, ps1_text, f"Missing expected updater guard in ps1: {needle}")
+
+            mock_popen.assert_called_once()
+            args, kwargs = mock_popen.call_args
+            self.assertEqual(args[0], ["cmd.exe", "/c", cmd_path])
+            self.assertTrue(kwargs.get("close_fds"))
+            env = kwargs.get("env") or {}
+            for key in (
+                "ANITA_INSTALLER_PATH",
+                "ANITA_CURRENT_EXE",
+                "ANITA_PARENT_PID",
+                "ANITA_TARGET_VERSION",
+                "ANITA_TMP_DIR",
+                "ANITA_UPDATER_PS1",
+                "ANITA_LOG_FILE",
+                "ANITA_INNO_LOG",
+            ):
+                self.assertIn(key, env, f"Missing env var passed to updater: {key}")
+            self.assertEqual(env["ANITA_INSTALLER_PATH"], os.path.abspath(installer_path))
+            self.assertEqual(env["ANITA_TARGET_VERSION"], "v3.2.0")
+            self.assertEqual(env["ANITA_TMP_DIR"], tmp)
+            self.assertEqual(env["ANITA_UPDATER_PS1"], ps1_path)
 
     def test_smartdownloader_never_disables_system_proxy(self):
         mock_resp = MagicMock(status_code=200)
@@ -465,24 +564,101 @@ class TestExpressiveShapes(unittest.TestCase):
     def test_pillow_renderers_if_available(self):
         if shapes.Image is None:
             self.skipTest("Pillow not installed in headless environment")
+
+        def assert_transparent_corners(img):
+            w, h = img.size
+            for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+                self.assertEqual(img.getpixel((x, y))[3], 0, f"Corner {(x, y)} must be transparent")
+
         self.assertEqual(shapes.render_circle_logo(132).size, (132, 132))
         self.assertEqual(shapes.render_squircle(286, 72).size, (286, 72))
         self.assertEqual(shapes.render_starburst(192).size, (192, 192))
         self.assertEqual(shapes.render_pinched_pill(204, 64).size, (204, 64))
         self.assertEqual(shapes.render_starburst(100, output_scale=2).size, (200, 200))
 
-    def test_no_ctkbutton_compound_center_in_main(self):
-        """AST regression guard: CustomTkinter CTkButton silently hides widgets when compound='center'."""
+        # Real logo asset medallion (idle gold + connected emerald)
+        logo_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "logo.png")
+        med_idle = shapes.render_circle_logo(124, logo_path=logo_path, output_scale=2)
+        self.assertEqual(med_idle.size, (248, 248))
+        assert_transparent_corners(med_idle)
+        cx, cy = med_idle.size[0] // 2, med_idle.size[1] // 2
+        self.assertGreater(med_idle.getpixel((cx, cy))[3], 0)
+        # Ensure center region contains non-background (bright bunny) pixels
+        center_crop = med_idle.crop((cx - 40, cy - 40, cx + 40, cy + 40)).convert("RGB")
+        max_luma = max(max(px) for px in center_crop.getdata())
+        self.assertGreater(max_luma, 100)
+
+        med_conn = shapes.render_circle_logo(
+            124,
+            logo_path=logo_path,
+            ring_color="#2ECC71",
+            glow_color="#2ECC71",
+            output_scale=2,
+        )
+        self.assertEqual(med_conn.size, (248, 248))
+        assert_transparent_corners(med_conn)
+
+        # Starburst gradient/glow & connected ring_color variant
+        star_idle = shapes.render_starburst(
+            204,
+            fill="#FFD000",
+            fill_top="#FFE866",
+            fill_bottom="#E0A200",
+            glow_color="#FFD000",
+            inner_ring=True,
+            output_scale=2,
+        )
+        self.assertEqual(star_idle.size, (408, 408))
+        assert_transparent_corners(star_idle)
+
+        star_conn = shapes.render_starburst(
+            204,
+            fill="#2ECC71",
+            fill_top="#4AE68B",
+            fill_bottom="#1CA654",
+            ring_color="#FFD000",
+            ring_width=4,
+            glow_color="#2ECC71",
+            inner_ring=True,
+            output_scale=2,
+        )
+        self.assertEqual(star_conn.size, (408, 408))
+        assert_transparent_corners(star_conn)
+
+        # Squircle & pinched pill with fill_bottom & highlight=True
+        sq = shapes.render_squircle(
+            304, 60, fill="#181511", fill_bottom="#12100D", border_color="#352E23", highlight=True, output_scale=2
+        )
+        self.assertEqual(sq.size, (608, 120))
+        assert_transparent_corners(sq)
+
+        pp = shapes.render_pinched_pill(
+            196, 54, fill="#16130F", fill_bottom="#110F0C", border_color="#332D22", pinch=0.075, highlight=True, output_scale=2
+        )
+        self.assertEqual(pp.size, (392, 108))
+        assert_transparent_corners(pp)
+
+    def test_main_ast_regressions(self):
+        """AST checks on main.py: valid syntax, no CTkTabview, no compound='center', os._exit(0) after launch."""
         main_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "main.py")
         with open(main_path, "r", encoding="utf-8") as f:
             tree = ast.parse(f.read(), filename=main_path)
+
+        install_fn = None
         for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "install_app_update_action":
+                install_fn = node
             if isinstance(node, ast.Call):
                 func_name = ""
                 if isinstance(node.func, ast.Attribute):
                     func_name = node.func.attr
                 elif isinstance(node.func, ast.Name):
                     func_name = node.func.id
+                self.assertNotEqual(
+                    func_name,
+                    "CTkTabview",
+                    f"CTkTabview at line {node.lineno} must not be used (use pill nav bar)",
+                )
                 if func_name == "CTkButton":
                     for kw in node.keywords:
                         if kw.arg == "compound" and isinstance(kw.value, ast.Constant):
@@ -491,6 +667,26 @@ class TestExpressiveShapes(unittest.TestCase):
                                 "center",
                                 f"CTkButton at line {node.lineno} must not use compound='center'",
                             )
+
+        self.assertIsNotNone(install_fn, "install_app_update_action not found in main.py")
+        launch_line = None
+        exit_line = None
+        for node in ast.walk(install_fn):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr == "launch_update_installer":
+                    launch_line = node.lineno
+                if (
+                    isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "os"
+                    and node.func.attr == "_exit"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value == 0
+                ):
+                    exit_line = node.lineno
+        self.assertIsNotNone(launch_line, "launch_update_installer not called in install_app_update_action")
+        self.assertIsNotNone(exit_line, "os._exit(0) not called in install_app_update_action")
+        self.assertGreater(exit_line, launch_line, "os._exit(0) must be called after launch_update_installer")
 
 
 if __name__ == "__main__":

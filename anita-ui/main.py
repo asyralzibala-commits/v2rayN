@@ -1,3 +1,4 @@
+import ctypes
 import datetime
 import os
 import subprocess
@@ -34,18 +35,40 @@ from core.subscription import (
 from core.updater import AutoUpdater, CURRENT_VERSION
 from core.vpn import VPNManager, cleanup_stale_system_proxy
 
-# Anita VPN v3.0.2 — Material 3 Expressive Palette (Obsidian Black + Anita Gold)
+# Anita VPN — Luxury Obsidian & Gold Design System
 BG_DARK = "#0A0908"
-SURFACE_COLOR = "#161411"
-SURFACE_ELEVATED = "#221F1A"
+SURFACE_COLOR = "#13110E"
+SURFACE_ELEVATED = "#1C1914"
+SURFACE_HOVER = "#26221B"
+SURFACE_CARD_ALT = "#16130F"
+BORDER_SUBTLE = "#2B261E"
+BORDER_HOVER = "#473E2D"
+BORDER_GOLD_MUTED = "#5E4D14"
+BORDER_GREEN_MUTED = "#1F6E42"
 ACCENT_YELLOW = "#FFD000"
-ACCENT_YELLOW_HOVER = "#FFE047"
+ACCENT_YELLOW_HOVER = "#FFE152"
+ACCENT_YELLOW_SOFT = "#261F0B"
 ACCENT_GREEN = "#2ECC71"
-ACCENT_GREEN_HOVER = "#42DF84"
+ACCENT_GREEN_HOVER = "#47E388"
+ACCENT_GREEN_SOFT = "#0E2618"
 ACCENT_RED = "#FF5252"
-TEXT_PRIMARY = "#F5F2EB"
-TEXT_MUTED = "#9E988C"
+ACCENT_RED_SOFT = "#291212"
+ACCENT_RED_HOVER = "#3D1919"
+TEXT_PRIMARY = "#F6F3EC"
+TEXT_SECONDARY = "#C9C2B5"
+TEXT_MUTED = "#8E877A"
 TEXT_DARK = "#0A0908"
+
+PROTO_BADGE_STYLES = {
+    "vless": ("#1E2B3A", "#60A5FA", "VLESS"),
+    "vmess": ("#2B1F3A", "#C084FC", "VMESS"),
+    "trojan": ("#332412", "#FBBF24", "TROJAN"),
+    "hysteria2": ("#132E24", "#34D399", "HY2"),
+    "hy2": ("#132E24", "#34D399", "HY2"),
+    "tuic": ("#142A33", "#22D3EE", "TUIC"),
+    "shadowsocks": ("#2D1F28", "#F472B6", "SS"),
+    "ss": ("#2D1F28", "#F472B6", "SS"),
+}
 
 CHECK_ENDPOINTS = [
     "http://cp.cloudflare.com/generate_204",
@@ -55,6 +78,38 @@ CHECK_ENDPOINTS = [
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("dark-blue")
+
+
+def ui_font(size: int, weight: str = "normal"):
+    if sys.platform == "win32":
+        return ctk.CTkFont(family="Segoe UI", size=size, weight=weight)
+    return ctk.CTkFont(size=size, weight=weight)
+
+
+def mono_font(size: int, weight: str = "normal"):
+    if sys.platform == "win32":
+        return ctk.CTkFont(family="Consolas", size=size, weight=weight)
+    return ctk.CTkFont(family="monospace", size=size, weight=weight)
+
+
+def _apply_dark_titlebar(window):
+    """Applies immersive dark obsidian caption/border colors on Windows 10/11."""
+    if sys.platform != "win32":
+        return
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        if not hwnd:
+            hwnd = window.winfo_id()
+        dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        dark = ctypes.c_int(1)
+        dwm(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+        caption_color = ctypes.c_int(0x0008090A)  # BGR for #0A0908
+        dwm(hwnd, 35, ctypes.byref(caption_color), ctypes.sizeof(caption_color))
+        border_color = ctypes.c_int(0x001E262B)   # BGR for #2B261E
+        dwm(hwnd, 34, ctypes.byref(border_color), ctypes.sizeof(border_color))
+    except Exception:
+        pass
 
 
 class ExpressiveShapeButton(ctk.CTkFrame):
@@ -168,11 +223,16 @@ class AnitaVPNApp(ctk.CTk):
         self.config_modal = None
         self._anim_after_id = None
         self._anim_frame = 0
+        self._active_adv_tab = "servers"
+        self._adv_tab_buttons = {}
+        self._adv_tab_frames = {}
 
+        is_adv_init = bool(self.settings.get("advanced_mode", False))
         self.title(tr("app_title", version=CURRENT_VERSION))
-        self.geometry("430x720")
-        self.minsize(400, 660)
+        self.geometry("740x780" if is_adv_init else "440x740")
+        self.minsize(410, 680)
         self.configure(fg_color=BG_DARK)
+        self.after(10, lambda: _apply_dark_titlebar(self))
 
         # Window icon
         ico_path = get_asset_path(os.path.join("assets", "app.ico"))
@@ -206,53 +266,138 @@ class AnitaVPNApp(ctk.CTk):
     def _init_expressive_assets(self):
         logo_path = self._find_logo_path()
 
-        # 1. Top circular Anita gold logo medallion (120x120, rendered at 2x for crisp HiDPI)
-        medallion_pil = render_circle_logo(120, bg_color=ACCENT_YELLOW, logo_path=logo_path, output_scale=2)
-        self.img_logo_medallion = ctk.CTkImage(light_image=medallion_pil, dark_image=medallion_pil, size=(120, 120))
+        # 1. Top circular Anita gold logo medallion (124x124, idle gold & connected emerald glow)
+        medallion_pil = render_circle_logo(
+            124,
+            bg_color=ACCENT_YELLOW,
+            logo_path=logo_path,
+            output_scale=2,
+            glow_color=ACCENT_YELLOW,
+        )
+        medallion_conn_pil = render_circle_logo(
+            124,
+            bg_color=ACCENT_YELLOW,
+            logo_path=logo_path,
+            ring_color=ACCENT_GREEN,
+            output_scale=2,
+            glow_color=ACCENT_GREEN,
+        )
+        self.img_logo_medallion = ctk.CTkImage(light_image=medallion_pil, dark_image=medallion_pil, size=(124, 124))
+        self.img_logo_medallion_connected = ctk.CTkImage(
+            light_image=medallion_conn_pil, dark_image=medallion_conn_pil, size=(124, 124)
+        )
 
-        # 2. Squircle "Choose configuration / link" (286x66)
-        sq_norm = render_squircle(286, 66, fill=SURFACE_COLOR, border_color=ACCENT_YELLOW, border_width=2, output_scale=2)
-        sq_hov = render_squircle(286, 66, fill=SURFACE_ELEVATED, border_color=ACCENT_YELLOW_HOVER, border_width=2, output_scale=2)
-        self.img_squircle = ctk.CTkImage(light_image=sq_norm, dark_image=sq_norm, size=(286, 66))
-        self.img_squircle_hover = ctk.CTkImage(light_image=sq_hov, dark_image=sq_hov, size=(286, 66))
+        # 2. Squircle "Choose configuration / link" (304x60, sculpted obsidian glass)
+        sq_norm = render_squircle(
+            304,
+            60,
+            fill="#181511",
+            fill_bottom="#12100D",
+            border_color="#352E23",
+            border_width=2,
+            output_scale=2,
+            highlight=True,
+        )
+        sq_hov = render_squircle(
+            304,
+            60,
+            fill="#221E18",
+            fill_bottom="#181511",
+            border_color=ACCENT_YELLOW,
+            border_width=2,
+            output_scale=2,
+            highlight=True,
+        )
+        self.img_squircle = ctk.CTkImage(light_image=sq_norm, dark_image=sq_norm, size=(304, 60))
+        self.img_squircle_hover = ctk.CTkImage(light_image=sq_hov, dark_image=sq_hov, size=(304, 60))
 
-        # 3. Hero scalloped starburst Connect button (184x184) — 12 rotating frames for connecting animation
+        # 3. Hero scalloped starburst Connect button (204x204) — 24 rotating frames for smooth connecting animation
         self.img_star_frames = []
-        for i in range(12):
-            frame_pil = render_starburst(184, fill=ACCENT_YELLOW, lobes=10, amplitude=0.105, angle_deg=i * 3.0, output_scale=2)
-            self.img_star_frames.append(ctk.CTkImage(light_image=frame_pil, dark_image=frame_pil, size=(184, 184)))
+        for i in range(24):
+            frame_pil = render_starburst(
+                204,
+                fill=ACCENT_YELLOW,
+                fill_top="#FFE866",
+                fill_bottom="#E0A200",
+                lobes=10,
+                amplitude=0.105,
+                angle_deg=i * 1.5,
+                output_scale=2,
+                glow_color=ACCENT_YELLOW,
+                inner_ring=True,
+            )
+            self.img_star_frames.append(ctk.CTkImage(light_image=frame_pil, dark_image=frame_pil, size=(204, 204)))
 
-        star_hov = render_starburst(184, fill=ACCENT_YELLOW_HOVER, lobes=10, amplitude=0.105, angle_deg=0.0, output_scale=2)
-        self.img_star_hover = ctk.CTkImage(light_image=star_hov, dark_image=star_hov, size=(184, 184))
+        star_hov = render_starburst(
+            204,
+            fill="#FFE14D",
+            fill_top="#FFF08A",
+            fill_bottom="#F0B400",
+            lobes=10,
+            amplitude=0.105,
+            angle_deg=0.0,
+            output_scale=2,
+            glow_color=ACCENT_YELLOW,
+            inner_ring=True,
+        )
+        self.img_star_hover = ctk.CTkImage(light_image=star_hov, dark_image=star_hov, size=(204, 204))
 
         star_conn = render_starburst(
-            184,
+            204,
             fill=ACCENT_GREEN,
+            fill_top="#4AE68B",
+            fill_bottom="#1CA654",
             lobes=10,
             amplitude=0.105,
             angle_deg=0.0,
             ring_color=ACCENT_YELLOW,
             ring_width=4,
             output_scale=2,
+            glow_color=ACCENT_GREEN,
+            inner_ring=True,
         )
         star_conn_hov = render_starburst(
-            184,
-            fill=ACCENT_GREEN_HOVER,
+            204,
+            fill="#3AD97E",
+            fill_top="#64F0A0",
+            fill_bottom="#22B861",
             lobes=10,
             amplitude=0.105,
             angle_deg=0.0,
             ring_color=ACCENT_YELLOW_HOVER,
             ring_width=4,
             output_scale=2,
+            glow_color=ACCENT_GREEN_HOVER,
+            inner_ring=True,
         )
-        self.img_star_connected = ctk.CTkImage(light_image=star_conn, dark_image=star_conn, size=(184, 184))
-        self.img_star_connected_hover = ctk.CTkImage(light_image=star_conn_hov, dark_image=star_conn_hov, size=(184, 184))
+        self.img_star_connected = ctk.CTkImage(light_image=star_conn, dark_image=star_conn, size=(204, 204))
+        self.img_star_connected_hover = ctk.CTkImage(light_image=star_conn_hov, dark_image=star_conn_hov, size=(204, 204))
 
-        # 4. Pinched hourglass "Advanced" button (200x60)
-        pp_norm = render_pinched_pill(200, 60, fill=SURFACE_COLOR, border_color=ACCENT_YELLOW, border_width=2, pinch=0.10, output_scale=2)
-        pp_hov = render_pinched_pill(200, 60, fill=SURFACE_ELEVATED, border_color=ACCENT_YELLOW_HOVER, border_width=2, pinch=0.10, output_scale=2)
-        self.img_pinched = ctk.CTkImage(light_image=pp_norm, dark_image=pp_norm, size=(200, 60))
-        self.img_pinched_hover = ctk.CTkImage(light_image=pp_hov, dark_image=pp_hov, size=(200, 60))
+        # 4. Pinched hourglass "Advanced" button (196x54)
+        pp_norm = render_pinched_pill(
+            196,
+            54,
+            fill="#16130F",
+            fill_bottom="#110F0C",
+            border_color="#332D22",
+            border_width=2,
+            pinch=0.075,
+            output_scale=2,
+            highlight=True,
+        )
+        pp_hov = render_pinched_pill(
+            196,
+            54,
+            fill="#211D17",
+            fill_bottom="#171410",
+            border_color=ACCENT_YELLOW,
+            border_width=2,
+            pinch=0.075,
+            output_scale=2,
+            highlight=True,
+        )
+        self.img_pinched = ctk.CTkImage(light_image=pp_norm, dark_image=pp_norm, size=(196, 54))
+        self.img_pinched_hover = ctk.CTkImage(light_image=pp_hov, dark_image=pp_hov, size=(196, 54))
 
     def _is_rtl(self):
         return get_language() == "fa"
@@ -311,76 +456,90 @@ class AnitaVPNApp(ctk.CTk):
         self.title(tr("app_title", version=CURRENT_VERSION))
         is_adv = bool(self.settings.get("advanced_mode", False))
 
-        # Minimal top bar
-        header = ctk.CTkFrame(self, fg_color=BG_DARK if not is_adv else SURFACE_COLOR, corner_radius=0, height=52)
+        # Polished obsidian header bar
+        header = ctk.CTkFrame(self, fg_color=BG_DARK if not is_adv else SURFACE_COLOR, corner_radius=0, height=54)
         header.pack(fill="x")
         header.pack_propagate(False)
 
         left_hdr = ctk.CTkFrame(header, fg_color="transparent")
-        left_hdr.pack(side="left", padx=14, pady=10)
+        left_hdr.pack(side="left", padx=16, pady=11)
 
         if is_adv:
             ctk.CTkButton(
                 left_hdr,
                 text=tr("btn_back_simple"),
-                height=28,
-                width=112,
-                corner_radius=14,
-                font=ctk.CTkFont(size=12, weight="bold"),
+                height=30,
+                width=118,
+                corner_radius=15,
+                font=ui_font(12, "bold"),
                 fg_color=SURFACE_ELEVATED,
-                hover_color="#2e2a23",
+                hover_color=SURFACE_HOVER,
                 text_color=ACCENT_YELLOW,
+                border_width=1,
+                border_color=BORDER_SUBTLE,
                 command=self._switch_to_simple,
             ).pack(side="left", padx=(0, 8))
 
-        ctk.CTkLabel(
+        version_pill = ctk.CTkFrame(
             left_hdr,
+            fg_color=SURFACE_CARD_ALT,
+            corner_radius=13,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        version_pill.pack(side="left")
+        ctk.CTkLabel(
+            version_pill,
             text=f"{CURRENT_VERSION} • PattN",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            fg_color=SURFACE_COLOR if not is_adv else SURFACE_ELEVATED,
+            font=ui_font(11, "bold"),
             text_color=ACCENT_YELLOW,
-            corner_radius=12,
-            padx=10,
+            padx=11,
             pady=3,
-        ).pack(side="left")
+        ).pack()
 
         self.update_pill_btn = ctk.CTkButton(
             left_hdr,
             text=tr("update_pill"),
-            width=74,
-            height=24,
-            font=ctk.CTkFont(size=10, weight="bold"),
+            width=82,
+            height=26,
+            font=ui_font(10, "bold"),
             fg_color=ACCENT_GREEN,
             hover_color=ACCENT_GREEN_HOVER,
             text_color=TEXT_DARK,
-            corner_radius=12,
+            corner_radius=13,
             command=self.on_header_update_clicked,
         )
         if self.pending_app_update and self.pending_app_update.get("update_available"):
             self.update_pill_btn.pack(side="left", padx=(8, 0))
 
         right_hdr = ctk.CTkFrame(header, fg_color="transparent")
-        right_hdr.pack(side="right", padx=14, pady=10)
+        right_hdr.pack(side="right", padx=16, pady=11)
 
         lang_toggle_label = "EN" if get_language() == "fa" else "فارسی"
-        ctk.CTkButton(
+        self.lang_toggle_btn = ctk.CTkButton(
             right_hdr,
             text=lang_toggle_label,
-            width=58,
-            height=28,
-            corner_radius=14,
-            font=ctk.CTkFont(size=11, weight="bold"),
-            fg_color=SURFACE_COLOR if not is_adv else SURFACE_ELEVATED,
-            hover_color="#2e2a23",
+            width=62,
+            height=30,
+            corner_radius=15,
+            font=ui_font(11, "bold"),
+            fg_color=SURFACE_CARD_ALT,
+            hover_color=SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
             border_width=1,
-            border_color="#2F2B24",
+            border_color=BORDER_SUBTLE,
             command=self.toggle_language,
-        ).pack(side="right")
+        )
+        self.lang_toggle_btn.pack(side="right")
+        self.lang_toggle_btn.bind("<Enter>", lambda _e: self.lang_toggle_btn.configure(border_color=ACCENT_YELLOW))
+        self.lang_toggle_btn.bind("<Leave>", lambda _e: self.lang_toggle_btn.configure(border_color=BORDER_SUBTLE))
+
+        if is_adv:
+            ctk.CTkFrame(self, fg_color=BORDER_SUBTLE, height=1, corner_radius=0).pack(fill="x")
 
         # Main container
-        self.content = ctk.CTkFrame(self, fg_color=BG_DARK)
-        self.content.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        self.content = ctk.CTkFrame(self, fg_color=BG_DARK, corner_radius=0)
+        self.content.pack(fill="both", expand=True, padx=16, pady=(0, 14))
 
         if is_adv:
             self.setup_advanced_view()
@@ -397,29 +556,33 @@ class AnitaVPNApp(ctk.CTk):
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings={"language": lang_code})
         self.setup_ui()
 
-    def _switch_to_advanced(self):
+    def _switch_to_advanced(self, tab_key: str = None):
+        if tab_key:
+            self._active_adv_tab = tab_key
         self.settings["advanced_mode"] = True
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings={"advanced_mode": True})
-        self.geometry("700x760")
+        self.geometry("740x780")
         self.setup_ui()
 
     def _switch_to_simple(self):
         self.settings["advanced_mode"] = False
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings={"advanced_mode": False})
-        self.geometry("430x720")
+        self.geometry("440x740")
         self.setup_ui()
 
     def _format_simple_sub_status(self):
         if self.is_connected:
             active_mode = getattr(self.vpn, "effective_mode", self.settings.get("tunnel_mode", "tun"))
-            mode_tag = "TUN 🟢" if active_mode == "tun" else "Proxy 🟡"
+            mode_tag = "TUN" if active_mode == "tun" else "Proxy"
         else:
             tunnel_mode = self.settings.get("tunnel_mode", "tun")
-            mode_tag = "TUN 🟢" if tunnel_mode == "tun" else "Proxy 🟡"
+            mode_tag = "TUN" if tunnel_mode == "tun" else "Proxy"
         subs = self.data.get("subscriptions", [])
         total_nodes = len(get_combined_servers(subs, "all"))
         if self.is_connected and self.active_connected_server:
             tag = self.active_connected_server.get("tag", "Server")
+            if len(tag) > 22:
+                tag = tag[:19] + "..."
             ms = self.ping_results.get(get_server_key(self.active_connected_server))
             if ms and ms > 0:
                 return f"{tag} • {ms} ms • {mode_tag}"
@@ -431,41 +594,96 @@ class AnitaVPNApp(ctk.CTk):
             active_name = active_name[:25] + "..."
         return f"{active_name} • {mode_tag}"
 
+    def _status_visual_state(self):
+        if self.is_connected:
+            return BORDER_GREEN_MUTED, ACCENT_GREEN, ACCENT_GREEN
+        if self.is_connecting:
+            return BORDER_GOLD_MUTED, ACCENT_YELLOW, ACCENT_YELLOW
+        return BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY
+
     # ------------------------------------------------------------------
-    # Material 3 Expressive Simple View
+    # Luxury Obsidian & Gold Simple View
     # ------------------------------------------------------------------
     def setup_simple_view(self):
         stack = ctk.CTkFrame(self.content, fg_color=BG_DARK)
         stack.pack(expand=True, fill="both")
 
-        # 1. Top Circular Anita Gold Medallion
-        logo_lbl = ctk.CTkLabel(stack, text="", image=self.img_logo_medallion, fg_color="transparent")
-        logo_lbl.pack(pady=(14, 10))
+        # 1. Top Circular Anita Gold Medallion (swaps to emerald ring/glow when connected)
+        logo_img = self.img_logo_medallion_connected if self.is_connected else self.img_logo_medallion
+        self.logo_lbl = ctk.CTkLabel(stack, text="", image=logo_img, fg_color="transparent")
+        self.logo_lbl.pack(pady=(18, 8))
 
-        # 2. Compact Status & Active Node Readout
+        # 2. Letter-spaced wordmark
+        ctk.CTkLabel(
+            stack,
+            text="A N I T A   V P N",
+            font=ui_font(12, "bold"),
+            text_color=TEXT_MUTED,
+        ).pack(pady=(0, 10))
+
+        # 3. Sleek Status Pill Card (dot + crisp label)
+        border_col, dot_col, status_color = self._status_visual_state()
         status_key = "status_connected" if self.is_connected else ("status_connecting" if self.is_connecting else "status_disconnected")
-        status_color = ACCENT_GREEN if self.is_connected else (ACCENT_YELLOW if self.is_connecting else TEXT_PRIMARY)
         status_text = tr(status_key)
         if self.is_connected and self.low_speed_mode:
             status_text = f"{status_text} • {tr('status_low_speed_badge')}"
 
-        self.status_label = ctk.CTkLabel(
+        self.status_card = ctk.CTkFrame(
             stack,
+            fg_color=SURFACE_COLOR,
+            corner_radius=18,
+            border_width=1,
+            border_color=border_col,
+        )
+        self.status_card.pack(pady=(0, 6))
+
+        pill_inner = ctk.CTkFrame(self.status_card, fg_color="transparent")
+        pill_inner.pack(padx=18, pady=7)
+
+        self.status_dot = ctk.CTkLabel(
+            pill_inner,
+            text="●",
+            font=ui_font(13, "bold"),
+            text_color=dot_col,
+        )
+        self.status_dot.pack(side="left", padx=(0, 8))
+
+        self.status_label = ctk.CTkLabel(
+            pill_inner,
             text=status_text,
-            font=ctk.CTkFont(size=22, weight="bold"),
+            font=ui_font(16, "bold"),
             text_color=status_color,
         )
-        self.status_label.pack()
+        self.status_label.pack(side="left")
 
+        # 4. Secondary status readout
         self.status_sublabel = ctk.CTkLabel(
             stack,
             text=self._format_simple_sub_status(),
-            font=ctk.CTkFont(size=12),
-            text_color=TEXT_MUTED,
+            font=ui_font(12),
+            text_color=TEXT_SECONDARY,
         )
-        self.status_sublabel.pack(pady=(4, 18))
+        self.status_sublabel.pack(pady=(2, 22))
 
-        # 3. Squircle "Choose configuration / link" Button
+        # 5. Hero Scalloped Starburst Connect Button
+        btn_text = tr("btn_disconnect") if self.is_connected else (tr("btn_cancel") if self.is_connecting else tr("btn_connect"))
+        star_img = self.img_star_connected if self.is_connected else self.img_star_frames[0]
+        star_hov = self.img_star_connected_hover if self.is_connected else self.img_star_hover
+
+        self.connect_btn = ExpressiveShapeButton(
+            stack,
+            text=btn_text,
+            image=star_img,
+            hover_image=star_hov,
+            width=204,
+            height=204,
+            font=ui_font(16, "bold"),
+            text_color=TEXT_DARK,
+            command=self.toggle_connection,
+        )
+        self.connect_btn.pack(pady=(0, 22))
+
+        # 6. Squircle Config / Link Picker Button
         subs = self.data.get("subscriptions", [])
         total_nodes = len(get_combined_servers(subs, "all"))
         cfg_label = tr("btn_choose_config")
@@ -477,45 +695,27 @@ class AnitaVPNApp(ctk.CTk):
             text=cfg_label,
             image=self.img_squircle,
             hover_image=self.img_squircle_hover,
-            width=286,
-            height=66,
-            font=ctk.CTkFont(size=13, weight="bold"),
+            width=304,
+            height=60,
+            font=ui_font(13, "bold"),
             text_color=TEXT_PRIMARY,
             command=self.open_config_picker_modal,
         )
-        self.config_btn.pack(pady=(0, 18))
+        self.config_btn.pack(pady=(0, 14))
 
-        # 4. Hero Scalloped Starburst Connect Button
-        btn_text = tr("btn_disconnect") if self.is_connected else (tr("btn_cancel") if self.is_connecting else tr("btn_connect"))
-        star_img = self.img_star_connected if self.is_connected else self.img_star_frames[0]
-        star_hov = self.img_star_connected_hover if self.is_connected else self.img_star_hover
-
-        self.connect_btn = ExpressiveShapeButton(
-            stack,
-            text=btn_text,
-            image=star_img,
-            hover_image=star_hov,
-            width=184,
-            height=184,
-            font=ctk.CTkFont(size=18, weight="bold"),
-            text_color=TEXT_DARK,
-            command=self.toggle_connection,
-        )
-        self.connect_btn.pack(pady=(0, 20))
-
-        # 5. Bottom Pinched Hourglass "Advanced" Button
+        # 7. Pinched Hourglass Advanced Button
         self.advanced_btn = ExpressiveShapeButton(
             stack,
             text=tr("btn_advanced"),
             image=self.img_pinched,
             hover_image=self.img_pinched_hover,
-            width=200,
-            height=60,
-            font=ctk.CTkFont(size=14, weight="bold"),
+            width=196,
+            height=54,
+            font=ui_font(13, "bold"),
             text_color=ACCENT_YELLOW,
             command=self._switch_to_advanced,
         )
-        self.advanced_btn.pack(pady=(0, 10))
+        self.advanced_btn.pack(pady=(0, 12))
 
         if self.is_connecting:
             self._start_starburst_animation()
@@ -546,11 +746,30 @@ class AnitaVPNApp(ctk.CTk):
             return
         self._anim_frame = (self._anim_frame + 1) % len(self.img_star_frames)
         self.connect_btn.set_frame_image(self.img_star_frames[self._anim_frame])
-        self._anim_after_id = self.after(55, self._animate_connect_starburst)
+        self._anim_after_id = self.after(45, self._animate_connect_starburst)
 
     # ------------------------------------------------------------------
     # Quick Configuration & Link Picker Modal
     # ------------------------------------------------------------------
+    def _build_sub_options(self):
+        subs = self.data.get("subscriptions", [])
+        self._sub_label_to_id = {}
+        active_sub_id = self.data.get("active_sub_id", "all")
+        active_sub_label = tr("all_subs_option")
+        seen_names = {}
+        opts = [tr("all_subs_option")]
+        for s in subs:
+            raw_name = str(s.get("name") or "Sub")
+            count = seen_names.get(raw_name, 0) + 1
+            seen_names[raw_name] = count
+            label = raw_name if count == 1 else f"{raw_name} ({count})"
+            opts.append(label)
+            sid = s.get("id", "")
+            self._sub_label_to_id[label] = sid
+            if sid == active_sub_id:
+                active_sub_label = label
+        return opts, active_sub_label
+
     def open_config_picker_modal(self):
         if self.config_modal and self.config_modal.winfo_exists():
             self.config_modal.focus_force()
@@ -558,108 +777,189 @@ class AnitaVPNApp(ctk.CTk):
 
         modal = ctk.CTkToplevel(self)
         modal.title(tr("modal_config_title"))
-        modal.geometry("460x470")
+        mw, mh = 480, 520
+        try:
+            self.update_idletasks()
+            px = self.winfo_rootx() + max(0, (self.winfo_width() - mw) // 2)
+            py = self.winfo_rooty() + max(0, (self.winfo_height() - mh) // 2)
+            modal.geometry(f"{mw}x{mh}+{px}+{py}")
+        except Exception:
+            modal.geometry(f"{mw}x{mh}")
         modal.resizable(False, False)
         modal.configure(fg_color=BG_DARK)
         modal.transient(self)
         modal.grab_set()
         modal.protocol("WM_DELETE_WINDOW", self._close_config_modal)
+        modal.after(10, lambda m=modal: _apply_dark_titlebar(m))
         self.config_modal = modal
 
-        card = ctk.CTkFrame(modal, fg_color=SURFACE_COLOR, corner_radius=16, border_width=1, border_color="#2B261E")
-        card.pack(fill="both", expand=True, padx=16, pady=16)
+        outer = ctk.CTkFrame(modal, fg_color=BG_DARK)
+        outer.pack(fill="both", expand=True, padx=18, pady=16)
 
         ctk.CTkLabel(
-            card,
+            outer,
             text=tr("modal_config_title"),
-            font=ctk.CTkFont(size=16, weight="bold"),
+            font=ui_font(17, "bold"),
             text_color=ACCENT_YELLOW,
             anchor=self._anchor(),
-        ).pack(fill="x", padx=16, pady=(16, 10))
+        ).pack(fill="x", pady=(0, 12))
 
-        # Quick Paste / Add Link section
-        self.modal_url_entry = ctk.CTkEntry(
-            card,
-            placeholder_text=tr("quick_add_placeholder"),
-            height=38,
-            fg_color=SURFACE_ELEVATED,
-            border_color="#3A3429",
+        # Card 1: Quick Import
+        import_card = ctk.CTkFrame(
+            outer,
+            fg_color=SURFACE_COLOR,
+            corner_radius=14,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
         )
-        self.modal_url_entry.pack(fill="x", padx=16, pady=(0, 8))
+        import_card.pack(fill="x", pady=(0, 12))
+
+        ctk.CTkLabel(
+            import_card,
+            text=tr("modal_quick_import_title"),
+            font=ui_font(12, "bold"),
+            text_color=TEXT_SECONDARY,
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=14, pady=(12, 6))
+
+        self.modal_url_entry = ctk.CTkEntry(
+            import_card,
+            placeholder_text=tr("quick_add_placeholder"),
+            height=40,
+            corner_radius=10,
+            font=ui_font(12),
+            fg_color=SURFACE_ELEVATED,
+            border_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            placeholder_text_color=TEXT_MUTED,
+        )
+        self.modal_url_entry.pack(fill="x", padx=14, pady=(0, 10))
         self.attach_context_menu(self.modal_url_entry)
 
-        quick_btns = ctk.CTkFrame(card, fg_color="transparent")
-        quick_btns.pack(fill="x", padx=16, pady=(0, 12))
+        quick_btns = ctk.CTkFrame(import_card, fg_color="transparent")
+        quick_btns.pack(fill="x", padx=14, pady=(0, 14))
 
         ctk.CTkButton(
             quick_btns,
             text=tr("btn_paste_and_add"),
-            height=34,
+            height=36,
+            corner_radius=10,
             fg_color=ACCENT_YELLOW,
             hover_color=ACCENT_YELLOW_HOVER,
             text_color=TEXT_DARK,
-            font=ctk.CTkFont(size=12, weight="bold"),
+            font=ui_font(12, "bold"),
             command=self._modal_paste_and_add,
-        ).pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
 
         ctk.CTkButton(
             quick_btns,
             text=tr("btn_add_sub"),
-            width=96,
-            height=34,
+            width=102,
+            height=36,
+            corner_radius=10,
             fg_color=SURFACE_ELEVATED,
-            hover_color="#2e2a23",
+            hover_color=SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            font=ui_font(12, "bold"),
             command=self._modal_add_from_entry,
         ).pack(side="right")
 
-        ctk.CTkFrame(card, fg_color="#2B261E", height=1).pack(fill="x", padx=16, pady=(0, 12))
+        # Card 2: Server & Subscription Picker
+        picker_card = ctk.CTkFrame(
+            outer,
+            fg_color=SURFACE_COLOR,
+            corner_radius=14,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        picker_card.pack(fill="x", pady=(0, 14))
 
-        # Subscription Source selector
+        ctk.CTkLabel(
+            picker_card,
+            text=tr("modal_server_picker_title"),
+            font=ui_font(12, "bold"),
+            text_color=TEXT_SECONDARY,
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=14, pady=(12, 8))
+
         subs = self.data.get("subscriptions", [])
-        sub_head = ctk.CTkFrame(card, fg_color="transparent")
-        sub_head.pack(fill="x", padx=16, pady=(0, 4))
-        ctk.CTkLabel(sub_head, text=tr("sub_source_title"), font=ctk.CTkFont(size=12, weight="bold"), text_color=TEXT_MUTED).pack(side="left")
+        sub_head = ctk.CTkFrame(picker_card, fg_color="transparent")
+        sub_head.pack(fill="x", padx=14, pady=(0, 5))
+        ctk.CTkLabel(
+            sub_head,
+            text=tr("sub_source_title"),
+            font=ui_font(11, "bold"),
+            text_color=TEXT_MUTED,
+        ).pack(side="left")
 
         total_nodes = len(get_combined_servers(subs, "all"))
-        self.sub_badge_lbl = ctk.CTkLabel(
+        sub_badge_pill = ctk.CTkFrame(
             sub_head,
-            text=tr("all_subs_count", count=len(subs), total=total_nodes),
-            font=ctk.CTkFont(size=11),
-            text_color=ACCENT_YELLOW,
+            fg_color=ACCENT_YELLOW_SOFT,
+            corner_radius=10,
+            border_width=1,
+            border_color=BORDER_GOLD_MUTED,
         )
-        self.sub_badge_lbl.pack(side="right")
+        sub_badge_pill.pack(side="right")
+        self.sub_badge_lbl = ctk.CTkLabel(
+            sub_badge_pill,
+            text=tr("all_subs_count", count=len(subs), total=total_nodes),
+            font=ui_font(10, "bold"),
+            text_color=ACCENT_YELLOW,
+            padx=8,
+            pady=2,
+        )
+        self.sub_badge_lbl.pack()
 
-        sub_options = [tr("all_subs_option")] + [s.get("name", "Sub") for s in subs]
-        cur_sub_id = self.data.get("active_sub_id", "all")
-        cur_sub_label = tr("all_subs_option")
-        for s in subs:
-            if s.get("id") == cur_sub_id:
-                cur_sub_label = s.get("name", "Sub")
-                break
-
+        sub_options, cur_sub_label = self._build_sub_options()
         self.sub_var = ctk.StringVar(value=cur_sub_label)
         self.sub_dropdown = ctk.CTkOptionMenu(
-            card,
+            picker_card,
             values=sub_options,
             variable=self.sub_var,
-            height=36,
+            height=38,
+            corner_radius=10,
+            font=ui_font(12),
+            dropdown_font=ui_font(12),
             fg_color=SURFACE_ELEVATED,
-            button_color=ACCENT_YELLOW,
-            button_hover_color=ACCENT_YELLOW_HOVER,
+            button_color="#2E2715",
+            button_hover_color="#3E341A",
             text_color=TEXT_PRIMARY,
             dropdown_fg_color=SURFACE_COLOR,
+            dropdown_hover_color=SURFACE_HOVER,
+            dropdown_text_color=TEXT_PRIMARY,
             command=self.on_sub_dropdown_changed,
         )
-        self.sub_dropdown.pack(fill="x", padx=16, pady=(0, 12))
+        self.sub_dropdown.pack(fill="x", padx=14, pady=(0, 12))
 
-        # Active Server selector
-        node_head = ctk.CTkFrame(card, fg_color="transparent")
-        node_head.pack(fill="x", padx=16, pady=(0, 4))
-        ctk.CTkLabel(node_head, text=tr("active_node_title"), font=ctk.CTkFont(size=12, weight="bold"), text_color=TEXT_MUTED).pack(side="left")
+        node_head = ctk.CTkFrame(picker_card, fg_color="transparent")
+        node_head.pack(fill="x", padx=14, pady=(0, 5))
+        ctk.CTkLabel(
+            node_head,
+            text=tr("active_node_title"),
+            font=ui_font(11, "bold"),
+            text_color=TEXT_MUTED,
+        ).pack(side="left")
 
-        self.ping_lbl = ctk.CTkLabel(node_head, text=tr("latency_none"), font=ctk.CTkFont(size=11, weight="bold"), text_color=ACCENT_YELLOW)
-        self.ping_lbl.pack(side="right")
+        ping_pill = ctk.CTkFrame(
+            node_head,
+            fg_color=SURFACE_ELEVATED,
+            corner_radius=10,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        ping_pill.pack(side="right")
+        self.ping_lbl = ctk.CTkLabel(
+            ping_pill,
+            text=tr("latency_none"),
+            font=ui_font(10, "bold"),
+            text_color=ACCENT_YELLOW,
+            padx=8,
+            pady=2,
+        )
+        self.ping_lbl.pack()
 
         servers = self.data.get("servers", [])
         server_options = [tr("auto_best_server")] + [
@@ -671,29 +971,39 @@ class AnitaVPNApp(ctk.CTk):
 
         self.server_var = ctk.StringVar(value=self.selected_server_label)
         self.server_dropdown = ctk.CTkOptionMenu(
-            card,
+            picker_card,
             values=server_options,
             variable=self.server_var,
-            height=36,
+            height=38,
+            corner_radius=10,
+            font=ui_font(12),
+            dropdown_font=ui_font(12),
             fg_color=SURFACE_ELEVATED,
-            button_color=ACCENT_YELLOW,
-            button_hover_color=ACCENT_YELLOW_HOVER,
+            button_color="#2E2715",
+            button_hover_color="#3E341A",
             text_color=TEXT_PRIMARY,
             dropdown_fg_color=SURFACE_COLOR,
+            dropdown_hover_color=SURFACE_HOVER,
+            dropdown_text_color=TEXT_PRIMARY,
             command=self.on_server_dropdown_changed,
         )
-        self.server_dropdown.pack(fill="x", padx=16, pady=(0, 12))
+        self.server_dropdown.pack(fill="x", padx=14, pady=(0, 12))
 
         # Ping + Refresh row
-        action_row = ctk.CTkFrame(card, fg_color="transparent")
-        action_row.pack(fill="x", padx=16, pady=(0, 16))
+        action_row = ctk.CTkFrame(picker_card, fg_color="transparent")
+        action_row.pack(fill="x", padx=14, pady=(0, 14))
 
         self.quick_ping_btn = ctk.CTkButton(
             action_row,
             text=tr("btn_ping"),
             height=34,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
             fg_color=SURFACE_ELEVATED,
-            hover_color="#2e2a23",
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
             command=self.run_ping_test,
         )
         self.quick_ping_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
@@ -702,23 +1012,28 @@ class AnitaVPNApp(ctk.CTk):
             action_row,
             text=tr("btn_refresh_all"),
             height=34,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
             fg_color=SURFACE_ELEVATED,
-            hover_color="#2e2a23",
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
             command=self.update_all_subscriptions_action,
         ).pack(side="left", fill="x", expand=True, padx=(6, 0))
 
-        # Done button
+        # Full-width Gold Done button
         ctk.CTkButton(
-            card,
+            outer,
             text=tr("btn_done"),
-            height=40,
+            height=42,
             corner_radius=12,
             fg_color=ACCENT_YELLOW,
             hover_color=ACCENT_YELLOW_HOVER,
             text_color=TEXT_DARK,
-            font=ctk.CTkFont(size=14, weight="bold"),
+            font=ui_font(14, "bold"),
             command=self._close_config_modal,
-        ).pack(fill="x", padx=16, pady=(0, 16))
+        ).pack(fill="x", pady=(2, 0))
 
     def _modal_paste_and_add(self):
         try:
@@ -802,21 +1117,7 @@ class AnitaVPNApp(ctk.CTk):
             else:
                 self.sub_badge_lbl.configure(text=tr("sub_servers_count", count=len(servers)))
 
-        self._sub_label_to_id = {}
-        active_sub_id = self.data.get("active_sub_id", "all")
-        active_sub_label = tr("all_subs_option")
-        seen_names = {}
-        opts = [tr("all_subs_option")]
-        for s in subs:
-            raw_name = str(s.get("name") or "Sub")
-            count = seen_names.get(raw_name, 0) + 1
-            seen_names[raw_name] = count
-            label = raw_name if count == 1 else f"{raw_name} ({count})"
-            opts.append(label)
-            sid = s.get("id", "")
-            self._sub_label_to_id[label] = sid
-            if sid == active_sub_id:
-                active_sub_label = label
+        opts, active_sub_label = self._build_sub_options()
 
         if hasattr(self, "sub_dropdown") and self.sub_dropdown.winfo_exists():
             self.sub_dropdown.configure(values=opts)
@@ -840,24 +1141,65 @@ class AnitaVPNApp(ctk.CTk):
             self.refresh_subscriptions_ui()
 
     # ------------------------------------------------------------------
-    # Advanced View (5 Tabs)
+    # Advanced View (5 Tabs — Custom Crisp Pill Navigation Bar)
     # ------------------------------------------------------------------
     def setup_advanced_view(self):
-        self.advanced_tabview = ctk.CTkTabview(
+        nav_bar = ctk.CTkFrame(
             self.content,
             fg_color=SURFACE_COLOR,
-            segmented_button_selected_color=ACCENT_YELLOW,
-            segmented_button_selected_hover_color=ACCENT_YELLOW_HOVER,
-            segmented_button_unselected_color=SURFACE_ELEVATED,
-            text_color=TEXT_DARK,
+            corner_radius=14,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
         )
-        self.advanced_tabview.pack(fill="both", expand=True, pady=(8, 0))
+        nav_bar.pack(fill="x", pady=(12, 10))
 
-        self.tab_servers = self.advanced_tabview.add(tr("tab_servers"))
-        self.tab_subs = self.advanced_tabview.add(tr("tab_subs"))
-        self.tab_routing = self.advanced_tabview.add(tr("tab_routing"))
-        self.tab_components = self.advanced_tabview.add(tr("tab_components"))
-        self.tab_tools = self.advanced_tabview.add(tr("tab_tools"))
+        nav_inner = ctk.CTkFrame(nav_bar, fg_color="transparent")
+        nav_inner.pack(fill="x", padx=4, pady=4)
+
+        self._adv_tab_buttons = {}
+        self._adv_tab_frames = {}
+
+        tab_defs = [
+            ("servers", tr("tab_servers")),
+            ("subs", tr("tab_subs")),
+            ("routing", tr("tab_routing")),
+            ("components", tr("tab_components")),
+            ("tools", tr("tab_tools")),
+        ]
+
+        for key, label in tab_defs:
+            btn = ctk.CTkButton(
+                nav_inner,
+                text=label,
+                height=34,
+                corner_radius=10,
+                font=ui_font(12, "bold"),
+                fg_color="transparent",
+                hover_color=SURFACE_ELEVATED,
+                text_color=TEXT_SECONDARY,
+                command=lambda k=key: self._select_adv_tab(k),
+            )
+            btn.pack(side="left", fill="x", expand=True, padx=2)
+            self._adv_tab_buttons[key] = btn
+
+        self.adv_tab_container = ctk.CTkFrame(
+            self.content,
+            fg_color=SURFACE_COLOR,
+            corner_radius=14,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        self.adv_tab_container.pack(fill="both", expand=True)
+
+        for key, _label in tab_defs:
+            frame = ctk.CTkFrame(self.adv_tab_container, fg_color="transparent")
+            self._adv_tab_frames[key] = frame
+
+        self.tab_servers = self._adv_tab_frames["servers"]
+        self.tab_subs = self._adv_tab_frames["subs"]
+        self.tab_routing = self._adv_tab_frames["routing"]
+        self.tab_components = self._adv_tab_frames["components"]
+        self.tab_tools = self._adv_tab_frames["tools"]
 
         self.setup_servers_tab()
         self.setup_subs_tab()
@@ -865,26 +1207,88 @@ class AnitaVPNApp(ctk.CTk):
         self.setup_components_tab()
         self.setup_tools_tab()
 
+        initial_tab = self._active_adv_tab if self._active_adv_tab in self._adv_tab_frames else "servers"
+        self._select_adv_tab(initial_tab)
+
+    def _select_adv_tab(self, key: str):
+        if key not in self._adv_tab_frames:
+            return
+        self._active_adv_tab = key
+        for k, frame in self._adv_tab_frames.items():
+            if k == key:
+                frame.pack(fill="both", expand=True, padx=10, pady=10)
+            else:
+                frame.pack_forget()
+        for k, btn in self._adv_tab_buttons.items():
+            if k == key:
+                btn.configure(
+                    fg_color=ACCENT_YELLOW,
+                    hover_color=ACCENT_YELLOW_HOVER,
+                    text_color=TEXT_DARK,
+                )
+            else:
+                btn.configure(
+                    fg_color="transparent",
+                    hover_color=SURFACE_ELEVATED,
+                    text_color=TEXT_SECONDARY,
+                )
+
     def setup_servers_tab(self):
         top = ctk.CTkFrame(self.tab_servers, fg_color="transparent")
-        top.pack(fill="x", padx=8, pady=8)
+        top.pack(fill="x", padx=2, pady=(0, 10))
 
-        self.search_entry = ctk.CTkEntry(top, placeholder_text=tr("search_placeholder"), fg_color=SURFACE_ELEVATED)
+        self.search_entry = ctk.CTkEntry(
+            top,
+            placeholder_text=tr("search_placeholder"),
+            height=38,
+            corner_radius=10,
+            font=ui_font(12),
+            fg_color=SURFACE_ELEVATED,
+            border_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            placeholder_text_color=TEXT_MUTED,
+        )
         self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.search_entry.bind("<KeyRelease>", lambda e: self._populate_servers_list())
         self.attach_context_menu(self.search_entry)
 
         self.ping_all_btn = ctk.CTkButton(
-            top, text=tr("btn_test_all"), width=90, fg_color=ACCENT_YELLOW, hover_color=ACCENT_YELLOW_HOVER, text_color=TEXT_DARK, command=self.run_ping_test
+            top,
+            text=tr("btn_test_all"),
+            width=102,
+            height=38,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=ACCENT_YELLOW,
+            hover_color=ACCENT_YELLOW_HOVER,
+            text_color=TEXT_DARK,
+            command=self.run_ping_test,
         )
         self.ping_all_btn.pack(side="left", padx=(0, 6))
 
         ctk.CTkButton(
-            top, text=tr("btn_clear"), width=80, fg_color=ACCENT_RED, command=self.clear_all_servers
+            top,
+            text=tr("btn_clear"),
+            width=90,
+            height=38,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=ACCENT_RED_SOFT,
+            hover_color=ACCENT_RED_HOVER,
+            text_color=ACCENT_RED,
+            border_width=1,
+            border_color=ACCENT_RED,
+            command=self.clear_all_servers,
         ).pack(side="left")
 
-        self.servers_list_frame = ctk.CTkScrollableFrame(self.tab_servers, fg_color=BG_DARK)
-        self.servers_list_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.servers_list_frame = ctk.CTkScrollableFrame(
+            self.tab_servers,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        self.servers_list_frame.pack(fill="both", expand=True, padx=2, pady=(0, 2))
         self._populate_servers_list()
 
     def _populate_servers_list(self):
@@ -901,39 +1305,93 @@ class AnitaVPNApp(ctk.CTk):
         ]
 
         if not filtered:
-            ctk.CTkLabel(self.servers_list_frame, text=tr("no_servers_match"), text_color=TEXT_MUTED).pack(pady=24)
+            ctk.CTkLabel(
+                self.servers_list_frame,
+                text=tr("no_servers_match"),
+                font=ui_font(12),
+                text_color=TEXT_MUTED,
+            ).pack(pady=32)
             return
 
+        active_key = get_server_key(self.active_connected_server) if self.active_connected_server else None
+
         for s in filtered:
-            row = ctk.CTkFrame(self.servers_list_frame, fg_color=SURFACE_ELEVATED, corner_radius=8)
+            s_key = get_server_key(s)
+            disp = s.get("full_display_tag") or f"[{s.get('type', 'vless').upper()}] {s.get('tag', 'Node')}"
+            is_active_conn = self.is_connected and active_key and s_key == active_key
+            is_selected = disp == self.selected_server_label
+
+            row_fg = ACCENT_GREEN_SOFT if is_active_conn else SURFACE_CARD_ALT
+            row_border = BORDER_GREEN_MUTED if is_active_conn else (BORDER_GOLD_MUTED if is_selected else "#26211A")
+
+            row = ctk.CTkFrame(
+                self.servers_list_frame,
+                fg_color=row_fg,
+                corner_radius=10,
+                border_width=1,
+                border_color=row_border,
+            )
             row.pack(fill="x", pady=4, padx=4)
 
-            disp = s.get("full_display_tag") or f"[{s.get('type', 'vless').upper()}] {s.get('tag', 'Node')}"
-            ctk.CTkLabel(row, text=disp, anchor=self._anchor(), font=ctk.CTkFont(size=12)).pack(
-                side="left", fill="x", expand=True, padx=10, pady=8
+            proto = str(s.get("type") or "vless").lower()
+            badge_bg, badge_fg, badge_txt = PROTO_BADGE_STYLES.get(
+                proto, (SURFACE_ELEVATED, TEXT_SECONDARY, proto.upper()[:6])
             )
+            badge = ctk.CTkFrame(row, fg_color=badge_bg, corner_radius=7)
+            badge.pack(side="left", padx=(10, 8), pady=9)
+            ctk.CTkLabel(
+                badge,
+                text=badge_txt,
+                font=ui_font(9, "bold"),
+                text_color=badge_fg,
+                width=46,
+                padx=4,
+                pady=2,
+            ).pack()
 
-            ms = self.ping_results.get(get_server_key(s))
+            name_txt = s.get("tag") or disp
+            ctk.CTkLabel(
+                row,
+                text=name_txt,
+                anchor=self._anchor(),
+                font=ui_font(12, "bold" if (is_active_conn or is_selected) else "normal"),
+                text_color=TEXT_PRIMARY,
+            ).pack(side="left", fill="x", expand=True, padx=(2, 8), pady=9)
+
+            ms = self.ping_results.get(s_key)
             if ms is None:
-                p_txt, p_col = "-- ms", TEXT_MUTED
+                p_txt, p_col, p_bg = "-- ms", TEXT_MUTED, SURFACE_ELEVATED
             elif ms < 0:
-                p_txt, p_col = tr("timeout"), ACCENT_RED
+                p_txt, p_col, p_bg = tr("timeout"), ACCENT_RED, ACCENT_RED_SOFT
             else:
                 p_txt = f"{ms} ms"
                 p_col = ACCENT_GREEN if ms < 250 else ACCENT_YELLOW
+                p_bg = ACCENT_GREEN_SOFT if ms < 250 else ACCENT_YELLOW_SOFT
 
-            ctk.CTkLabel(row, text=p_txt, width=70, text_color=p_col, font=ctk.CTkFont(size=11, weight="bold")).pack(side="left", padx=4)
+            ping_pill = ctk.CTkFrame(row, fg_color=p_bg, corner_radius=8)
+            ping_pill.pack(side="left", padx=4)
+            ctk.CTkLabel(
+                ping_pill,
+                text=p_txt,
+                width=64,
+                text_color=p_col,
+                font=ui_font(10, "bold"),
+                padx=6,
+                pady=3,
+            ).pack()
 
             ctk.CTkButton(
                 row,
                 text=tr("btn_select"),
-                width=68,
-                height=26,
-                fg_color=ACCENT_YELLOW,
-                hover_color=ACCENT_YELLOW_HOVER,
+                width=74,
+                height=28,
+                corner_radius=9,
+                font=ui_font(11, "bold"),
+                fg_color=ACCENT_GREEN if is_active_conn else ACCENT_YELLOW,
+                hover_color=ACCENT_GREEN_HOVER if is_active_conn else ACCENT_YELLOW_HOVER,
                 text_color=TEXT_DARK,
                 command=lambda target=s: self._select_and_connect(target),
-            ).pack(side="right", padx=8, pady=6)
+            ).pack(side="right", padx=(6, 10), pady=8)
 
     def _select_and_connect(self, server: dict):
         disp = server.get("full_display_tag") or f"[{server.get('type', 'vless').upper()}] {server.get('tag', 'Node')}"
@@ -942,52 +1400,139 @@ class AnitaVPNApp(ctk.CTk):
         self.toggle_connection(explicit_server=server)
 
     def setup_subs_tab(self):
-        add_card = ctk.CTkFrame(self.tab_subs, fg_color=BG_DARK, corner_radius=8)
-        add_card.pack(fill="x", padx=8, pady=8)
+        add_card = ctk.CTkFrame(
+            self.tab_subs,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        add_card.pack(fill="x", padx=2, pady=(0, 10))
 
         ctk.CTkLabel(
             add_card,
             text=tr("add_sub_title"),
-            font=ctk.CTkFont(size=13, weight="bold"),
+            font=ui_font(14, "bold"),
+            text_color=ACCENT_YELLOW,
             anchor=self._anchor(),
-        ).pack(fill="x", padx=12, pady=(10, 6))
+        ).pack(fill="x", padx=14, pady=(12, 8))
 
-        self.new_sub_name_entry = ctk.CTkEntry(add_card, placeholder_text=tr("sub_name_placeholder"), fg_color=SURFACE_ELEVATED)
-        self.new_sub_name_entry.pack(fill="x", padx=12, pady=(0, 6))
+        self.new_sub_name_entry = ctk.CTkEntry(
+            add_card,
+            placeholder_text=tr("sub_name_placeholder"),
+            height=36,
+            corner_radius=10,
+            font=ui_font(12),
+            fg_color=SURFACE_ELEVATED,
+            border_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            placeholder_text_color=TEXT_MUTED,
+        )
+        self.new_sub_name_entry.pack(fill="x", padx=14, pady=(0, 8))
         self.attach_context_menu(self.new_sub_name_entry)
 
         url_row = ctk.CTkFrame(add_card, fg_color="transparent")
-        url_row.pack(fill="x", padx=12, pady=(0, 8))
+        url_row.pack(fill="x", padx=14, pady=(0, 10))
 
-        self.new_sub_url_entry = ctk.CTkEntry(url_row, placeholder_text=tr("sub_url_placeholder"), fg_color=SURFACE_ELEVATED)
-        self.new_sub_url_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.new_sub_url_entry = ctk.CTkEntry(
+            url_row,
+            placeholder_text=tr("sub_url_placeholder"),
+            height=36,
+            corner_radius=10,
+            font=ui_font(12),
+            fg_color=SURFACE_ELEVATED,
+            border_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            placeholder_text_color=TEXT_MUTED,
+        )
+        self.new_sub_url_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.attach_context_menu(self.new_sub_url_entry)
 
         ctk.CTkButton(
-            url_row, text=tr("btn_paste_url"), width=86, fg_color=SURFACE_ELEVATED, command=self.paste_clipboard_to_url_entry
+            url_row,
+            text=tr("btn_paste_url"),
+            width=92,
+            height=36,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=SURFACE_ELEVATED,
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=self.paste_clipboard_to_url_entry,
         ).pack(side="left")
 
         btn_row = ctk.CTkFrame(add_card, fg_color="transparent")
-        btn_row.pack(fill="x", padx=12, pady=(0, 8))
+        btn_row.pack(fill="x", padx=14, pady=(0, 8))
 
         ctk.CTkButton(
-            btn_row, text=tr("btn_add_sub"), fg_color=ACCENT_YELLOW, hover_color=ACCENT_YELLOW_HOVER, text_color=TEXT_DARK, command=self.add_subscription_action
-        ).pack(side="left", padx=(0, 6))
+            btn_row,
+            text=tr("btn_add_sub"),
+            height=34,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=ACCENT_YELLOW,
+            hover_color=ACCENT_YELLOW_HOVER,
+            text_color=TEXT_DARK,
+            command=self.add_subscription_action,
+        ).pack(side="left", padx=(0, 8))
         ctk.CTkButton(
-            btn_row, text=tr("btn_clipboard"), fg_color=SURFACE_ELEVATED, command=self.import_from_clipboard
-        ).pack(side="left", padx=(0, 6))
+            btn_row,
+            text=tr("btn_clipboard"),
+            height=34,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=SURFACE_ELEVATED,
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=self.import_from_clipboard,
+        ).pack(side="left", padx=(0, 8))
         ctk.CTkButton(
-            btn_row, text=tr("btn_file"), fg_color=SURFACE_ELEVATED, command=self.import_from_file
+            btn_row,
+            text=tr("btn_file"),
+            height=34,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=SURFACE_ELEVATED,
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=self.import_from_file,
         ).pack(side="left")
 
-        self.sub_status_label = ctk.CTkLabel(add_card, text=tr("sub_ready"), font=ctk.CTkFont(size=11), text_color=TEXT_MUTED)
-        self.sub_status_label.pack(anchor=self._anchor(), padx=12, pady=(0, 8))
+        self.sub_status_label = ctk.CTkLabel(
+            add_card,
+            text=tr("sub_ready"),
+            font=ui_font(11),
+            text_color=TEXT_MUTED,
+        )
+        self.sub_status_label.pack(anchor=self._anchor(), padx=14, pady=(0, 10))
 
         list_head = ctk.CTkFrame(self.tab_subs, fg_color="transparent")
-        list_head.pack(fill="x", padx=12, pady=(4, 4))
-        ctk.CTkLabel(list_head, text=tr("saved_subs_title"), font=ctk.CTkFont(size=13, weight="bold")).pack(side="left")
+        list_head.pack(fill="x", padx=6, pady=(2, 6))
+        ctk.CTkLabel(
+            list_head,
+            text=tr("saved_subs_title"),
+            font=ui_font(13, "bold"),
+            text_color=TEXT_PRIMARY,
+        ).pack(side="left")
         ctk.CTkButton(
-            list_head, text=tr("btn_update_all_subs"), width=150, height=28, fg_color=SURFACE_ELEVATED, command=self.update_all_subscriptions_action
+            list_head,
+            text=tr("btn_update_all_subs"),
+            width=164,
+            height=30,
+            corner_radius=10,
+            font=ui_font(11, "bold"),
+            fg_color=SURFACE_ELEVATED,
+            hover_color=SURFACE_HOVER,
+            text_color=ACCENT_YELLOW,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=self.update_all_subscriptions_action,
         ).pack(side="right")
 
         self.auto_update_sub_var = ctk.BooleanVar(value=bool(self.settings.get("auto_update_sub", True)))
@@ -995,13 +1540,25 @@ class AnitaVPNApp(ctk.CTk):
             self.tab_subs,
             text=tr("auto_sub_check"),
             variable=self.auto_update_sub_var,
+            font=ui_font(11),
+            text_color=TEXT_SECONDARY,
+            fg_color=ACCENT_YELLOW,
+            hover_color=ACCENT_YELLOW_HOVER,
+            checkmark_color=TEXT_DARK,
+            border_color=BORDER_HOVER,
             checkbox_width=18,
             checkbox_height=18,
             command=self._save_auto_sub_setting,
-        ).pack(anchor="w", padx=12, pady=(0, 6))
+        ).pack(anchor="w", padx=6, pady=(0, 8))
 
-        self.subs_list_frame = ctk.CTkScrollableFrame(self.tab_subs, fg_color=BG_DARK)
-        self.subs_list_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.subs_list_frame = ctk.CTkScrollableFrame(
+            self.tab_subs,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        self.subs_list_frame.pack(fill="both", expand=True, padx=2, pady=(0, 2))
         self.refresh_subscriptions_ui()
 
     def _save_auto_sub_setting(self):
@@ -1029,39 +1586,90 @@ class AnitaVPNApp(ctk.CTk):
 
         subs = self.data.get("subscriptions", [])
         if not subs:
-            ctk.CTkLabel(self.subs_list_frame, text=tr("no_subs_yet"), text_color=TEXT_MUTED, justify="center").pack(pady=30)
+            ctk.CTkLabel(
+                self.subs_list_frame,
+                text=tr("no_subs_yet"),
+                font=ui_font(12),
+                text_color=TEXT_MUTED,
+                justify="center",
+            ).pack(pady=34)
             return
 
         for s in subs:
-            row = ctk.CTkFrame(self.subs_list_frame, fg_color=SURFACE_ELEVATED, corner_radius=8)
+            row = ctk.CTkFrame(
+                self.subs_list_frame,
+                fg_color=SURFACE_CARD_ALT,
+                corner_radius=10,
+                border_width=1,
+                border_color="#26211A",
+            )
             row.pack(fill="x", pady=4, padx=4)
 
             info = ctk.CTkFrame(row, fg_color="transparent")
-            info.pack(side="left", fill="x", expand=True, padx=10, pady=8)
+            info.pack(side="left", fill="x", expand=True, padx=12, pady=10)
 
-            ctk.CTkLabel(info, text=s.get("name", "Sub"), font=ctk.CTkFont(size=12, weight="bold"), anchor="w").pack(fill="x")
-            meta = f"{tr('servers_count_badge', count=len(s.get('servers', [])))} {tr('updated_at', date=s.get('updated_at', '-'))}"
-            ctk.CTkLabel(info, text=meta, font=ctk.CTkFont(size=10), text_color=TEXT_MUTED, anchor="w").pack(fill="x")
+            ctk.CTkLabel(
+                info,
+                text=s.get("name", "Sub"),
+                font=ui_font(13, "bold"),
+                text_color=TEXT_PRIMARY,
+                anchor="w",
+            ).pack(fill="x")
+
+            meta_row = ctk.CTkFrame(info, fg_color="transparent")
+            meta_row.pack(fill="x", pady=(4, 0))
+
+            count_pill = ctk.CTkFrame(
+                meta_row,
+                fg_color=ACCENT_GREEN_SOFT,
+                corner_radius=8,
+                border_width=1,
+                border_color=BORDER_GREEN_MUTED,
+            )
+            count_pill.pack(side="left", padx=(0, 8))
+            ctk.CTkLabel(
+                count_pill,
+                text=tr("servers_count_badge", count=len(s.get("servers", []))),
+                font=ui_font(10, "bold"),
+                text_color=ACCENT_GREEN,
+                padx=8,
+                pady=1,
+            ).pack()
+
+            ctk.CTkLabel(
+                meta_row,
+                text=tr("updated_at", date=s.get("updated_at", "-")),
+                font=ui_font(10),
+                text_color=TEXT_MUTED,
+            ).pack(side="left")
 
             ctk.CTkButton(
                 row,
                 text=tr("btn_delete_single"),
-                width=64,
-                height=26,
-                fg_color=ACCENT_RED,
+                width=68,
+                height=28,
+                corner_radius=9,
+                font=ui_font(11, "bold"),
+                fg_color=ACCENT_RED_SOFT,
+                hover_color=ACCENT_RED_HOVER,
+                text_color=ACCENT_RED,
+                border_width=1,
+                border_color=ACCENT_RED,
                 command=lambda sid=s["id"], sname=s.get("name", "Sub"): self.delete_subscription(sid, sname),
-            ).pack(side="right", padx=(4, 8), pady=8)
+            ).pack(side="right", padx=(4, 10), pady=10)
 
             ctk.CTkButton(
                 row,
                 text=tr("btn_update_single"),
-                width=72,
-                height=26,
+                width=78,
+                height=28,
+                corner_radius=9,
+                font=ui_font(11, "bold"),
                 fg_color=ACCENT_YELLOW,
                 hover_color=ACCENT_YELLOW_HOVER,
                 text_color=TEXT_DARK,
                 command=lambda sub_obj=s: self.refresh_single_subscription(sub_obj),
-            ).pack(side="right", padx=4, pady=8)
+            ).pack(side="right", padx=4, pady=10)
 
     def add_subscription_action(self):
         raw_url = self.new_sub_url_entry.get().strip()
@@ -1226,41 +1834,82 @@ class AnitaVPNApp(ctk.CTk):
         self.refresh_all_server_views()
 
     def setup_routing_tab(self):
-        card = ctk.CTkFrame(self.tab_routing, fg_color=BG_DARK, corner_radius=8)
-        card.pack(fill="x", padx=12, pady=12)
-
-        ctk.CTkLabel(card, text=tr("routing_title"), font=ctk.CTkFont(size=14, weight="bold"), anchor=self._anchor()).pack(
-            fill="x", padx=14, pady=(14, 10)
+        # Card 1: Traffic Routing Mode
+        routing_card = ctk.CTkFrame(
+            self.tab_routing,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
         )
+        routing_card.pack(fill="x", padx=2, pady=(0, 12))
+
+        ctk.CTkLabel(
+            routing_card,
+            text=tr("routing_title"),
+            font=ui_font(14, "bold"),
+            text_color=ACCENT_YELLOW,
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(14, 10))
 
         self.routing_var = ctk.StringVar(value=self.settings.get("routing_mode", "global"))
         for val, key in (("global", "routing_global"), ("bypass_iran", "routing_bypass_iran")):
             ctk.CTkRadioButton(
-                card,
+                routing_card,
                 text=tr(key),
                 variable=self.routing_var,
                 value=val,
+                font=ui_font(12),
+                text_color=TEXT_PRIMARY,
                 fg_color=ACCENT_YELLOW,
+                hover_color=ACCENT_YELLOW_HOVER,
+                border_color=BORDER_HOVER,
                 command=self._save_routing_settings,
-            ).pack(anchor="w", padx=18, pady=6)
+            ).pack(anchor="w", padx=18, pady=7)
 
-        ctk.CTkFrame(card, fg_color=SURFACE_ELEVATED, height=1).pack(fill="x", padx=14, pady=12)
+        ctk.CTkFrame(routing_card, fg_color="transparent", height=10).pack()
+
+        # Card 2: Tunnel & Anti-Censorship
+        tunnel_card = ctk.CTkFrame(
+            self.tab_routing,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        tunnel_card.pack(fill="x", padx=2, pady=(0, 10))
+
+        ctk.CTkLabel(
+            tunnel_card,
+            text=tr("routing_tunnel_title"),
+            font=ui_font(14, "bold"),
+            text_color=ACCENT_YELLOW,
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(14, 10))
 
         self.tun_mode_var = ctk.BooleanVar(value=(self.settings.get("tunnel_mode", "tun") == "tun"))
-        ctk.CTkCheckBox(
-            card,
+        ctk.CTkSwitch(
+            tunnel_card,
             text=tr("routing_tun_toggle"),
             variable=self.tun_mode_var,
-            fg_color=ACCENT_YELLOW,
+            font=ui_font(12),
+            text_color=TEXT_PRIMARY,
+            progress_color=ACCENT_YELLOW,
+            button_color=TEXT_PRIMARY,
+            button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_routing_settings,
-        ).pack(anchor="w", padx=18, pady=6)
+        ).pack(anchor="w", padx=18, pady=8)
 
         self.fragment_var = ctk.BooleanVar(value=bool(self.settings.get("enable_fragment", False)))
-        ctk.CTkCheckBox(
-            card,
+        ctk.CTkSwitch(
+            tunnel_card,
             text=tr("routing_fragment_toggle"),
             variable=self.fragment_var,
-            fg_color=ACCENT_YELLOW,
+            font=ui_font(12),
+            text_color=TEXT_PRIMARY,
+            progress_color=ACCENT_YELLOW,
+            button_color=TEXT_PRIMARY,
+            button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_routing_settings,
         ).pack(anchor="w", padx=18, pady=(6, 16))
 
@@ -1275,84 +1924,189 @@ class AnitaVPNApp(ctk.CTk):
 
     def setup_components_tab(self):
         scroll = ctk.CTkScrollableFrame(self.tab_components, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=6, pady=6)
+        scroll.pack(fill="both", expand=True, padx=0, pady=0)
 
-        comp_card = ctk.CTkFrame(scroll, fg_color=BG_DARK, corner_radius=8)
-        comp_card.pack(fill="x", padx=6, pady=6)
-
-        ctk.CTkLabel(comp_card, text=tr("components_title"), font=ctk.CTkFont(size=14, weight="bold"), anchor=self._anchor()).pack(
-            fill="x", padx=14, pady=(12, 4)
+        # Card 1: Core Components & PattN Engine
+        comp_card = ctk.CTkFrame(
+            scroll,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
         )
+        comp_card.pack(fill="x", padx=2, pady=(0, 12))
+
         ctk.CTkLabel(
-            comp_card, text=tr("components_desc"), font=ctk.CTkFont(size=11), text_color=TEXT_MUTED, wraplength=560, justify=self._justify(), anchor=self._anchor()
-        ).pack(fill="x", padx=14, pady=(0, 8))
+            comp_card,
+            text=tr("components_title"),
+            font=ui_font(14, "bold"),
+            text_color=ACCENT_YELLOW,
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(14, 4))
+        ctk.CTkLabel(
+            comp_card,
+            text=tr("components_desc"),
+            font=ui_font(11),
+            text_color=TEXT_MUTED,
+            wraplength=600,
+            justify=self._justify(),
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(0, 10))
 
         self.auto_update_components_var = ctk.BooleanVar(value=bool(self.settings.get("auto_update_components", True)))
         ctk.CTkSwitch(
             comp_card,
             text=tr("auto_comp_switch"),
             variable=self.auto_update_components_var,
+            font=ui_font(12),
+            text_color=TEXT_PRIMARY,
             progress_color=ACCENT_YELLOW,
+            button_color=TEXT_PRIMARY,
+            button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_auto_comp_setting,
-        ).pack(anchor="w", padx=14, pady=6)
+        ).pack(anchor="w", padx=16, pady=(0, 10))
 
         versions = self.updater.get_installed_component_versions()
-        self.comp_details_lbl = ctk.CTkLabel(
+        details_box = ctk.CTkFrame(
             comp_card,
+            fg_color="#0E0C0A",
+            corner_radius=10,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        details_box.pack(fill="x", padx=16, pady=(0, 10))
+        self.comp_details_lbl = ctk.CTkLabel(
+            details_box,
             text=versions["details_text"],
-            font=ctk.CTkFont(size=12),
+            font=mono_font(11),
             justify="left",
             anchor="w",
-            text_color=TEXT_PRIMARY,
+            text_color=TEXT_SECONDARY,
         )
-        self.comp_details_lbl.pack(fill="x", padx=16, pady=8)
+        self.comp_details_lbl.pack(fill="x", padx=14, pady=10)
 
         last = self.updater.get_last_component_status()
         status_txt = tr("comp_status_updated", time=last["last_check_time"]) if last and last.get("last_check_time") else tr("comp_status_ready")
-        self.comp_status_lbl = ctk.CTkLabel(comp_card, text=status_txt, font=ctk.CTkFont(size=11), text_color=ACCENT_GREEN, anchor="w")
-        self.comp_status_lbl.pack(fill="x", padx=14, pady=(0, 8))
+        self.comp_status_lbl = ctk.CTkLabel(
+            comp_card,
+            text=status_txt,
+            font=ui_font(11, "bold"),
+            text_color=ACCENT_GREEN,
+            anchor="w",
+        )
+        self.comp_status_lbl.pack(fill="x", padx=16, pady=(0, 10))
 
         self.update_all_comp_btn = ctk.CTkButton(
             comp_card,
             text=tr("btn_update_components"),
+            height=40,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
             fg_color=ACCENT_YELLOW,
             hover_color=ACCENT_YELLOW_HOVER,
             text_color=TEXT_DARK,
             command=self.update_all_components_action,
         )
-        self.update_all_comp_btn.pack(fill="x", padx=14, pady=(0, 14))
+        self.update_all_comp_btn.pack(fill="x", padx=16, pady=(0, 14))
 
-        # Self-Updater Card
-        app_card = ctk.CTkFrame(scroll, fg_color=BG_DARK, corner_radius=8)
-        app_card.pack(fill="x", padx=6, pady=6)
+        # Card 2: Application Self-Updater
+        app_card = ctk.CTkFrame(
+            scroll,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        app_card.pack(fill="x", padx=2, pady=(0, 6))
 
-        self.app_updater_title_lbl = ctk.CTkLabel(app_card, text=tr("app_updater_title"), font=ctk.CTkFont(size=14, weight="bold"), anchor=self._anchor())
-        self.app_updater_title_lbl.pack(fill="x", padx=14, pady=(12, 4))
+        app_head = ctk.CTkFrame(app_card, fg_color="transparent")
+        app_head.pack(fill="x", padx=16, pady=(14, 4))
+        self.app_updater_title_lbl = ctk.CTkLabel(
+            app_head,
+            text=tr("app_updater_title"),
+            font=ui_font(14, "bold"),
+            text_color=ACCENT_YELLOW,
+            anchor=self._anchor(),
+        )
+        self.app_updater_title_lbl.pack(side="left", fill="x", expand=True)
+
+        app_ver_pill = ctk.CTkFrame(
+            app_head,
+            fg_color=ACCENT_YELLOW_SOFT,
+            corner_radius=10,
+            border_width=1,
+            border_color=BORDER_GOLD_MUTED,
+        )
+        app_ver_pill.pack(side="right")
+        ctk.CTkLabel(
+            app_ver_pill,
+            text=CURRENT_VERSION,
+            font=ui_font(10, "bold"),
+            text_color=ACCENT_YELLOW,
+            padx=10,
+            pady=2,
+        ).pack()
 
         self.app_updater_desc_lbl = ctk.CTkLabel(
-            app_card, text=tr("app_updater_desc"), font=ctk.CTkFont(size=11), text_color=TEXT_MUTED, wraplength=560, anchor=self._anchor()
+            app_card,
+            text=tr("app_updater_desc"),
+            font=ui_font(11),
+            text_color=TEXT_MUTED,
+            wraplength=600,
+            justify=self._justify(),
+            anchor=self._anchor(),
         )
-        self.app_updater_desc_lbl.pack(fill="x", padx=14, pady=(0, 6))
+        self.app_updater_desc_lbl.pack(fill="x", padx=16, pady=(0, 8))
 
         self.app_update_status_lbl = ctk.CTkLabel(
-            app_card, text=tr("app_status_current", version=CURRENT_VERSION), font=ctk.CTkFont(size=11), text_color=ACCENT_YELLOW, anchor="w"
+            app_card,
+            text=tr("app_status_current", version=CURRENT_VERSION),
+            font=ui_font(11, "bold"),
+            text_color=TEXT_SECONDARY,
+            anchor="w",
         )
-        self.app_update_status_lbl.pack(fill="x", padx=14, pady=(0, 8))
+        self.app_update_status_lbl.pack(fill="x", padx=16, pady=(0, 8))
 
-        self.app_update_progress = ctk.CTkProgressBar(app_card, progress_color=ACCENT_YELLOW)
+        self.app_update_progress = ctk.CTkProgressBar(
+            app_card,
+            height=8,
+            corner_radius=4,
+            fg_color=SURFACE_ELEVATED,
+            progress_color=ACCENT_YELLOW,
+        )
         self.app_update_progress.set(0)
-        self.app_update_progress.pack(fill="x", padx=14, pady=(0, 8))
+        self.app_update_progress.pack(fill="x", padx=16, pady=(0, 12))
 
         btns = ctk.CTkFrame(app_card, fg_color="transparent")
-        btns.pack(fill="x", padx=14, pady=(0, 14))
+        btns.pack(fill="x", padx=16, pady=(0, 14))
 
-        self.check_app_btn = ctk.CTkButton(btns, text=tr("btn_check_app_updates"), fg_color=SURFACE_ELEVATED, command=self.check_app_updates_action)
-        self.check_app_btn.pack(side="left", padx=(0, 8))
+        self.check_app_btn = ctk.CTkButton(
+            btns,
+            text=tr("btn_check_app_updates"),
+            height=38,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=SURFACE_ELEVATED,
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=self.check_app_updates_action,
+        )
+        self.check_app_btn.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
         self.upgrade_app_btn = ctk.CTkButton(
-            btns, text=tr("btn_upgrade_app"), fg_color=ACCENT_YELLOW, hover_color=ACCENT_YELLOW_HOVER, text_color=TEXT_DARK, command=self.install_app_update_action
+            btns,
+            text=tr("btn_upgrade_app"),
+            height=38,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=ACCENT_YELLOW,
+            hover_color=ACCENT_YELLOW_HOVER,
+            text_color=TEXT_DARK,
+            command=self.install_app_update_action,
         )
-        self.upgrade_app_btn.pack(side="left")
+        self.upgrade_app_btn.pack(side="left", fill="x", expand=True)
 
     def _save_auto_comp_setting(self):
         val = self.auto_update_components_var.get()
@@ -1459,8 +2213,33 @@ class AnitaVPNApp(ctk.CTk):
                 def finish():
                     self._is_downloading_update = False
                     messagebox.showinfo(tr("dialog_update_ready_title"), tr("dialog_update_ready_msg"))
-                    self.updater.launch_update_installer(installer_path)
-                    self.on_exit()
+                    self._conn_gen += 1
+                    self._cancel_event.set()
+                    self.updater._stop_event.set()
+                    self._stop_starburst_animation()
+                    try:
+                        self.vpn.stop()
+                    except Exception:
+                        pass
+                    if self.tray_icon:
+                        try:
+                            self.tray_icon.stop()
+                        except Exception:
+                            pass
+                    self.updater.launch_update_installer(installer_path, target_version=latest)
+                    try:
+                        self.destroy()
+                    except Exception:
+                        pass
+                    try:
+                        sys.stdout.flush()
+                    except Exception:
+                        pass
+                    try:
+                        sys.stderr.flush()
+                    except Exception:
+                        pass
+                    os._exit(0)
 
                 self.after(0, finish)
             except Exception as e:
@@ -1494,39 +2273,60 @@ class AnitaVPNApp(ctk.CTk):
                 pass
 
     def on_header_update_clicked(self):
-        self._switch_to_advanced()
-        if hasattr(self, "advanced_tabview"):
-            self.advanced_tabview.set(tr("tab_components"))
+        self._switch_to_advanced(tab_key="components")
 
     def setup_tools_tab(self):
-        card = ctk.CTkFrame(self.tab_tools, fg_color=BG_DARK, corner_radius=8)
-        card.pack(fill="x", padx=12, pady=12)
+        card = ctk.CTkFrame(
+            self.tab_tools,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        card.pack(fill="x", padx=2, pady=(0, 12))
 
-        ctk.CTkLabel(card, text=tr("tools_title"), font=ctk.CTkFont(size=14, weight="bold"), anchor=self._anchor()).pack(
-            fill="x", padx=14, pady=(14, 6)
-        )
-        ctk.CTkLabel(card, text=tr("tools_desc"), font=ctk.CTkFont(size=11), text_color=TEXT_MUTED, wraplength=560, anchor=self._anchor()).pack(
-            fill="x", padx=14, pady=(0, 14)
-        )
+        ctk.CTkLabel(
+            card,
+            text=tr("tools_title"),
+            font=ui_font(14, "bold"),
+            text_color=ACCENT_YELLOW,
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(16, 6))
+        ctk.CTkLabel(
+            card,
+            text=tr("tools_desc"),
+            font=ui_font(11),
+            text_color=TEXT_MUTED,
+            wraplength=600,
+            justify=self._justify(),
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(0, 16))
 
         ctk.CTkButton(
             card,
             text=tr("btn_launch_patten"),
-            height=42,
+            height=44,
+            corner_radius=10,
             fg_color=ACCENT_YELLOW,
             hover_color=ACCENT_YELLOW_HOVER,
             text_color=TEXT_DARK,
-            font=ctk.CTkFont(size=13, weight="bold"),
+            font=ui_font(13, "bold"),
             command=self.launch_v2rayn_gui,
-        ).pack(fill="x", padx=14, pady=(0, 10))
+        ).pack(fill="x", padx=16, pady=(0, 10))
 
         ctk.CTkButton(
             card,
             text=tr("btn_open_logs"),
-            height=36,
+            height=38,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
             fg_color=SURFACE_ELEVATED,
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
             command=self.open_logs_folder,
-        ).pack(fill="x", padx=14, pady=(0, 14))
+        ).pack(fill="x", padx=16, pady=(0, 16))
 
     def launch_v2rayn_gui(self):
         ok, msg = self.vpn.launch_advanced_patten()
@@ -1739,16 +2539,24 @@ class AnitaVPNApp(ctk.CTk):
     def _update_conn_ui(self, sub_text: str):
         if not self.is_connecting:
             self._stop_starburst_animation()
+        border_col, dot_col, status_color = self._status_visual_state()
+        if hasattr(self, "logo_lbl") and self.logo_lbl.winfo_exists():
+            logo_img = self.img_logo_medallion_connected if self.is_connected else self.img_logo_medallion
+            self.logo_lbl.configure(image=logo_img)
+        if hasattr(self, "status_card") and self.status_card.winfo_exists():
+            self.status_card.configure(border_color=border_col)
+        if hasattr(self, "status_dot") and self.status_dot.winfo_exists():
+            self.status_dot.configure(text_color=dot_col)
         if hasattr(self, "status_label") and self.status_label.winfo_exists():
             if self.is_connected:
                 txt = tr("status_connected")
                 if self.low_speed_mode:
                     txt = f"{txt} • {tr('status_low_speed_badge')}"
-                self.status_label.configure(text=txt, text_color=ACCENT_GREEN)
+                self.status_label.configure(text=txt, text_color=status_color)
             elif self.is_connecting:
-                self.status_label.configure(text=tr("status_connecting"), text_color=ACCENT_YELLOW)
+                self.status_label.configure(text=tr("status_connecting"), text_color=status_color)
             else:
-                self.status_label.configure(text=tr("status_disconnected"), text_color=TEXT_PRIMARY)
+                self.status_label.configure(text=tr("status_disconnected"), text_color=status_color)
         if hasattr(self, "connect_btn") and self.connect_btn.winfo_exists():
             if self.is_connected:
                 self.connect_btn.configure_button(
