@@ -1,5 +1,5 @@
 """
-Material 3 Expressive shape geometry & supersampled Pillow renderers for Anita VPN v3.0.0.
+Material 3 Expressive shape geometry & supersampled Pillow renderers for Anita VPN v3.0.1.
 Geometry helpers are pure stdlib (math) so they can be unit-tested without Pillow.
 """
 import math
@@ -106,18 +106,21 @@ def render_circle_logo(
     logo_path: str = None,
     ring_color: str = None,
     scale: int = 3,
+    output_scale: int = 1,
 ):
     """Renders a crisp circular medallion with an optional outer ring and centered bunny logo."""
     _require_pil()
-    s = size * scale
+    out_scale = max(1, int(output_scale))
+    draw_scale = max(scale, out_scale)
+    s = size * draw_scale
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    pad = 4 * scale
+    pad = 4 * draw_scale
     if ring_color:
-        ring_w = 3 * scale
+        ring_w = 3 * draw_scale
         draw.ellipse((pad, pad, s - pad, s - pad), outline=_hex_to_rgba(ring_color), width=ring_w)
-        inner_pad = pad + 5 * scale
+        inner_pad = pad + 5 * draw_scale
     else:
         inner_pad = pad
 
@@ -125,7 +128,8 @@ def render_circle_logo(
 
     if logo_path:
         try:
-            logo = Image.open(logo_path).convert("RGBA")
+            with Image.open(logo_path) as raw_logo:
+                logo = raw_logo.convert("RGBA")
             avail = int((s - 2 * inner_pad) * 0.80)
             logo.thumbnail((avail, avail), Image.Resampling.LANCZOS)
             lx = (s - logo.width) // 2
@@ -134,7 +138,8 @@ def render_circle_logo(
         except Exception:
             pass
 
-    return img.resize((size, size), Image.Resampling.LANCZOS)
+    target = (size * out_scale, size * out_scale)
+    return img if img.size == target else img.resize(target, Image.Resampling.LANCZOS)
 
 
 def render_squircle(
@@ -145,16 +150,19 @@ def render_squircle(
     border_width: int = 2,
     n: float = 3.8,
     scale: int = 3,
+    output_scale: int = 1,
 ):
     """Renders a supersampled squircle pill with crisp optional border."""
     _require_pil()
-    w = width * scale
-    h = height * scale
+    out_scale = max(1, int(output_scale))
+    draw_scale = max(scale, out_scale)
+    w = width * draw_scale
+    h = height * draw_scale
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    bw = max(1, border_width) * scale if border_color else 0
-    pad = (bw // 2) + 2 * scale
+    bw = max(1, border_width) * draw_scale if border_color else 0
+    pad = (bw // 2) + 2 * draw_scale
     if border_color:
         outer_pts = squircle_points(w - 2 * pad, h - 2 * pad, n=n, cx=w / 2.0, cy=h / 2.0)
         draw.polygon(outer_pts, fill=_hex_to_rgba(border_color))
@@ -165,7 +173,8 @@ def render_squircle(
         pts = squircle_points(w - 2 * pad, h - 2 * pad, n=n, cx=w / 2.0, cy=h / 2.0)
         draw.polygon(pts, fill=_hex_to_rgba(fill))
 
-    return img.resize((width, height), Image.Resampling.LANCZOS)
+    target = (width * out_scale, height * out_scale)
+    return img if img.size == target else img.resize(target, Image.Resampling.LANCZOS)
 
 
 def render_starburst(
@@ -177,29 +186,33 @@ def render_starburst(
     ring_color: str = None,
     ring_width: int = 3,
     scale: int = 3,
+    output_scale: int = 1,
 ):
     """Renders a supersampled scalloped starburst hero button with optional outer ring."""
     _require_pil()
-    s = size * scale
+    out_scale = max(1, int(output_scale))
+    draw_scale = max(scale, out_scale)
+    s = size * draw_scale
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
     cx = s / 2.0
     cy = s / 2.0
-    max_r = (s / 2.0) - 4 * scale
+    max_r = (s / 2.0) - 4 * draw_scale
     base_r = max_r / (1.0 + amplitude)
 
     if ring_color:
         outer_pts = scalloped_polygon_points(cx, cy, base_r, lobes=lobes, amplitude=amplitude, angle_deg=angle_deg)
         draw.polygon(outer_pts, fill=_hex_to_rgba(ring_color))
-        inner_r = base_r - max(2, ring_width) * scale
+        inner_r = base_r - max(2, ring_width) * draw_scale
         inner_pts = scalloped_polygon_points(cx, cy, inner_r, lobes=lobes, amplitude=amplitude, angle_deg=angle_deg)
         draw.polygon(inner_pts, fill=_hex_to_rgba(fill))
     else:
         pts = scalloped_polygon_points(cx, cy, base_r, lobes=lobes, amplitude=amplitude, angle_deg=angle_deg)
         draw.polygon(pts, fill=_hex_to_rgba(fill))
 
-    return img.resize((size, size), Image.Resampling.LANCZOS)
+    target = (size * out_scale, size * out_scale)
+    return img if img.size == target else img.resize(target, Image.Resampling.LANCZOS)
 
 
 def render_pinched_pill(
@@ -210,16 +223,19 @@ def render_pinched_pill(
     border_width: int = 2,
     pinch: float = 0.10,
     scale: int = 3,
+    output_scale: int = 1,
 ):
     """Renders a supersampled pinched-waist hourglass pill button."""
     _require_pil()
-    w = width * scale
-    h = height * scale
+    out_scale = max(1, int(output_scale))
+    draw_scale = max(scale, out_scale)
+    w = width * draw_scale
+    h = height * draw_scale
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    bw = max(1, border_width) * scale if border_color else 0
-    pad = (bw // 2) + 2 * scale
+    bw = max(1, border_width) * draw_scale if border_color else 0
+    pad = (bw // 2) + 2 * draw_scale
     if border_color:
         outer_pts = pinched_pill_points(w - 2 * pad, h - 2 * pad, pinch=pinch, cx=w / 2.0, cy=h / 2.0)
         draw.polygon(outer_pts, fill=_hex_to_rgba(border_color))
@@ -230,4 +246,5 @@ def render_pinched_pill(
         pts = pinched_pill_points(w - 2 * pad, h - 2 * pad, pinch=pinch, cx=w / 2.0, cy=h / 2.0)
         draw.polygon(pts, fill=_hex_to_rgba(fill))
 
-    return img.resize((width, height), Image.Resampling.LANCZOS)
+    target = (width * out_scale, height * out_scale)
+    return img if img.size == target else img.resize(target, Image.Resampling.LANCZOS)

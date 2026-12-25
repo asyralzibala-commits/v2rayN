@@ -2,17 +2,26 @@ import base64
 import json
 import os
 import re
+import shutil
+import tempfile
+import threading
+import time
 import urllib.parse
-import urllib3
-import requests
-import yaml
+
+try:
+    import requests
+except ImportError:
+    requests = None
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 from core.paths import get_data_dir
 
-# Suppress insecure SSL warnings for self-signed proxy nodes
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
 DATA_FILE = os.path.join(get_data_dir(), "servers.json")
+_STORAGE_LOCK = threading.Lock()
 
 
 def decode_base64(data: str) -> str:
@@ -22,10 +31,11 @@ def decode_base64(data: str) -> str:
     missing = len(clean) % 4
     if missing:
         clean += "=" * (4 - missing)
+    raw = base64.b64decode(clean)
     try:
-        return base64.b64decode(clean).decode("utf-8")
+        return raw.decode("utf-8")
     except Exception:
-        return base64.b64decode(clean).decode("latin-1", errors="ignore")
+        return raw.decode("latin-1", errors="ignore")
 
 
 def extract_netloc(url_str: str, scheme: str):
@@ -48,30 +58,106 @@ def extract_netloc(url_str: str, scheme: str):
     return rest, query, fragment
 
 
-def _split_host_port(host_port: str):
-    """Splits IPv4/domain:port or [IPv6]:port safely."""
+def _parse_query_raw(query_str: str) -> dict:
+    """Parses URI query parameters with a single percent-decode, preserving literal '+'."""
+    result = {}
+    if not query_str:
+        return result
+    for part in query_str.split("&"):
+        if not part:
+            continue
+        if "=" in part:
+            k_raw, v_raw = part.split("=", 1)
+        else:
+            k_raw, v_raw = part, ""
+        key = urllib.parse.unquote(k_raw).strip().lower()
+        val = urllib.parse.unquote(v_raw)
+        if key:
+            result.setdefault(key, []).append(val)
+    return result
+
+
+def _qget(query: dict, *keys, default: str = "") -> str:
+    """Case-insensitive query parameter getter."""
+    for k in keys:
+        vals = query.get(k.lower())
+        if vals:
+            return vals[0]
+    return default
+
+
+def _qhas(query: dict, *keys) -> bool:
+    return any(k.lower() in query for k in keys)
+
+
+def _normalize_port_ranges(raw_val: str):
+    """Parses port range specs like '20000-30000,40000:50000' into Sing-box list + fallback int port."""
+    if not raw_val:
+        return [], None
+    ranges = []
+    first_port = None
+    for part in str(raw_val).split(","):
+        tok = part.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            a, b = tok.split("-", 1)
+            a, b = a.strip(), b.strip()
+            if a.isdigit() and b.isdigit():
+                ranges.append(f"{a}:{b}")
+                if first_port is None:
+                    first_port = int(a)
+        elif ":" in tok:
+            a, b = tok.split(":", 1)
+            a, b = a.strip(), b.strip()
+            if a.isdigit() and b.isdigit():
+                ranges.append(f"{a}:{b}")
+                if first_port is None:
+                    first_port = int(a)
+        elif tok.isdigit():
+            ranges.append(f"{tok}:{tok}")
+            if first_port is None:
+                first_port = int(tok)
+    return ranges, first_port
+
+
+def _split_host_port(host_port: str, allow_range: bool = False):
+    """Splits IPv4/domain:port or [IPv6]:port safely, optionally supporting port ranges."""
     host_port = host_port.strip()
     if host_port.startswith("["):
         if "]:" not in host_port:
             raise ValueError(f"Missing port in IPv6 address: {host_port}")
-        host, port = host_port[1:].split("]:", 1)
-        return host, int(port.split("/")[0])
-    if ":" not in host_port:
-        raise ValueError(f"Missing port in server address: {host_port}")
-    host, port = host_port.rsplit(":", 1)
-    return host.strip(), int(port.split("/")[0])
+        host, port_part = host_port[1:].split("]:", 1)
+    else:
+        if ":" not in host_port:
+            raise ValueError(f"Missing port in server address: {host_port}")
+        host, port_part = host_port.rsplit(":", 1)
+
+    host = host.strip()
+    port_raw = port_part.split("/")[0].strip()
+    if allow_range and ("-" in port_raw or "," in port_raw):
+        ranges, first_port = _normalize_port_ranges(port_raw)
+        if first_port is None:
+            raise ValueError(f"Invalid port range: {port_raw}")
+        return host, first_port, ranges
+    port = int(port_raw)
+    if allow_range:
+        return host, port, []
+    return host, port
 
 
-def _parse_alpn(val: str):
+def _parse_alpn(val) -> list:
     if not val:
         return []
-    return [item.strip() for item in urllib.parse.unquote(val).split(",") if item.strip()]
+    if isinstance(val, (list, tuple)):
+        return [str(item).strip() for item in val if str(item).strip()]
+    return [item.strip() for item in str(val).split(",") if item.strip()]
 
 
 def _parse_extra_json(val: str):
     if not val:
         return None
-    raw = urllib.parse.unquote(val).strip()
+    raw = str(val).strip()
     try:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):
@@ -81,41 +167,45 @@ def _parse_extra_json(val: str):
     return None
 
 
+def _is_truthy(val) -> bool:
+    return str(val if val is not None else "").strip().lower() in ("1", "true", "yes")
+
+
 def _parse_query_transport(query: dict, server: str):
     """Builds a normalized transport dict from URI query parameters."""
-    transport_type = (query.get("type", ["tcp"])[0] or "tcp").lower()
-    path_raw = query.get("path", [""])[0]
-    host_raw = query.get("host", [""])[0]
-    header_type = (query.get("headerType", [""])[0] or "").lower()
+    transport_type = (_qget(query, "type", default="tcp") or "tcp").lower()
+    path_raw = _qget(query, "path")
+    host_raw = _qget(query, "host")
+    header_type = (_qget(query, "headertype", "header_type") or "").lower()
 
     if transport_type in ("tcp", "raw"):
         if header_type == "http":
             return {
                 "type": "tcp",
                 "header_type": "http",
-                "path": urllib.parse.unquote(path_raw or "/"),
-                "headers": {"Host": urllib.parse.unquote(host_raw)} if host_raw else {},
+                "path": path_raw or "/",
+                "headers": {"Host": host_raw} if host_raw else {},
             }
         return None
 
     if transport_type == "ws":
-        host = urllib.parse.unquote(host_raw) or server
+        host = host_raw or server
         return {
             "type": "ws",
-            "path": urllib.parse.unquote(path_raw or "/"),
+            "path": path_raw or "/",
             "headers": {"Host": host},
         }
 
     if transport_type == "grpc":
-        svc = urllib.parse.unquote(query.get("serviceName", [""])[0] or path_raw)
+        svc = _qget(query, "servicename", "service_name") or path_raw
         tr_obj = {
             "type": "grpc",
             "service_name": svc,
         }
-        mode = (query.get("mode", [""])[0] or "").lower()
+        mode = (_qget(query, "mode") or "").lower()
         if mode:
             tr_obj["mode"] = mode
-        authority = urllib.parse.unquote(query.get("authority", [""])[0])
+        authority = _qget(query, "authority")
         if authority:
             tr_obj["authority"] = authority
         return tr_obj
@@ -123,27 +213,27 @@ def _parse_query_transport(query: dict, server: str):
     if transport_type == "httpupgrade":
         return {
             "type": "httpupgrade",
-            "path": urllib.parse.unquote(path_raw or "/"),
-            "host": urllib.parse.unquote(host_raw) or server,
+            "path": path_raw or "/",
+            "host": host_raw or server,
         }
 
     if transport_type in ("xhttp", "splithttp"):
         tr_obj = {
             "type": "xhttp",
-            "path": urllib.parse.unquote(path_raw or "/"),
-            "host": urllib.parse.unquote(host_raw) or server,
-            "mode": (query.get("mode", ["auto"])[0] or "auto"),
+            "path": path_raw or "/",
+            "host": host_raw or server,
+            "mode": _qget(query, "mode", default="auto") or "auto",
         }
-        extra = _parse_extra_json(query.get("extra", [""])[0])
+        extra = _parse_extra_json(_qget(query, "extra"))
         if extra:
             tr_obj["extra"] = extra
         return tr_obj
 
     if transport_type in ("h2", "http"):
-        hosts = [h.strip() for h in urllib.parse.unquote(host_raw).split(",") if h.strip()]
+        hosts = [h.strip() for h in host_raw.split(",") if h.strip()]
         return {
             "type": "http",
-            "path": urllib.parse.unquote(path_raw or "/"),
+            "path": path_raw or "/",
             "host": hosts or [server],
         }
 
@@ -152,43 +242,50 @@ def _parse_query_transport(query: dict, server: str):
 
 def _parse_query_tls(query: dict, server: str, force_tls: bool = False):
     """Builds a normalized TLS/Reality dict from URI query params (including PattN fields)."""
-    security = (query.get("security", [""])[0] or "").lower()
+    security = (_qget(query, "security") or "").lower()
     if force_tls and security not in ("tls", "reality"):
         security = "tls"
     if security not in ("tls", "reality"):
         return None
 
-    sni = urllib.parse.unquote(query.get("sni", [""])[0]) or server
-    insecure_val = (query.get("allowInsecure", ["0"])[0] or "0").lower()
+    sni = _qget(query, "sni") or server
+    insecure_val = _qget(query, "allowinsecure", "allow_insecure", "insecure", default="0")
     tls = {
         "enabled": True,
         "server_name": sni,
-        "insecure": insecure_val in ("1", "true", "yes"),
+        "insecure": _is_truthy(insecure_val),
     }
 
-    fp = (query.get("fp", ["chrome"])[0] or "").strip()
-    if fp:
+    if _qhas(query, "fp"):
+        fp = _qget(query, "fp").strip()
         tls["utls"] = {
-            "enabled": True,
+            "enabled": bool(fp),
             "fingerprint": fp,
         }
+    else:
+        tls["utls"] = {
+            "enabled": True,
+            "fingerprint": "chrome",
+        }
 
-    alpn = _parse_alpn(query.get("alpn", [""])[0])
+    alpn = _parse_alpn(_qget(query, "alpn"))
     if alpn:
         tls["alpn"] = alpn
 
-    cipher_suites = urllib.parse.unquote(
-        query.get("cipherSuites", [""])[0] or query.get("cipher_suites", [""])[0]
-    ).strip()
+    cipher_suites = _qget(query, "ciphersuites", "cipher_suites").strip()
     if cipher_suites:
         tls["cipher_suites"] = cipher_suites
+
+    pin = _qget(query, "pinsha256", "pin_sha256", "pcs").strip()
+    if pin:
+        tls["pin_sha256"] = pin
 
     if security == "reality":
         tls["reality"] = {
             "enabled": True,
-            "public_key": query.get("pbk", [""])[0].strip(),
-            "short_id": query.get("sid", [""])[0].strip(),
-            "spider_x": urllib.parse.unquote(query.get("spx", [""])[0]),
+            "public_key": _qget(query, "pbk").strip(),
+            "short_id": _qget(query, "sid").strip(),
+            "spider_x": _qget(query, "spx"),
         }
 
     return tls
@@ -199,10 +296,10 @@ def parse_vless(url: str):
     if "@" not in netloc:
         raise ValueError("Missing '@' separator in VLESS link")
 
-    uuid, server_port = netloc.split("@", 1)
+    uuid, server_port = netloc.rsplit("@", 1)
     server, port = _split_host_port(server_port)
 
-    query = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+    query = _parse_query_raw(query_str)
     tag = name or f"VLESS-{server}"
 
     outbound = {
@@ -211,13 +308,12 @@ def parse_vless(url: str):
         "server": server,
         "server_port": port,
         "uuid": urllib.parse.unquote(uuid.strip()),
-        "encryption": (query.get("encryption", ["none"])[0] or "none").strip(),
+        "encryption": (_qget(query, "encryption", default="none") or "none").strip(),
         "packet_encoding": "xudp",
         "raw_uri": url.strip(),
     }
 
-    # Vision/XTLS flow — ONLY set when explicitly present
-    flow = (query.get("flow", [""])[0] or "").strip()
+    flow = _qget(query, "flow").strip()
     if flow:
         outbound["flow"] = flow
 
@@ -236,47 +332,59 @@ def parse_vmess(url: str):
     b64_str = url.split("://", 1)[1].strip()
     if "#" in b64_str:
         b64_str = b64_str.split("#", 1)[0].strip()
+    if "?" in b64_str:
+        b64_str = b64_str.split("?", 1)[0].strip()
+    b64_str = b64_str.rstrip("/")
     json_str = decode_base64(b64_str)
     data = json.loads(json_str)
 
-    server = str(data.get("add", "")).strip()
-    port = int(data.get("port", 443))
-    tag = str(data.get("ps", "")).strip() or f"VMess-{server}"
+    server = str(data.get("add") or "").strip().strip("[]")
+    if not server:
+        raise ValueError("Missing server address in VMess link")
+    port_raw = data.get("port")
+    if port_raw is None or str(port_raw).strip() == "":
+        raise ValueError("Missing port in VMess link")
+    port = int(str(port_raw).strip())
+    aid_raw = str(data.get("aid") if data.get("aid") is not None else "0").strip() or "0"
+    tag = str(data.get("ps") or "").strip() or f"VMess-{server}"
 
     outbound = {
         "type": "vmess",
         "tag": tag,
         "server": server,
         "server_port": port,
-        "uuid": str(data.get("id", "")).strip(),
-        "security": str(data.get("scy", "") or "auto").strip(),
-        "alter_id": int(data.get("aid", 0) or 0),
+        "uuid": str(data.get("id") or "").strip(),
+        "security": str(data.get("scy") or "auto").strip(),
+        "alter_id": int(aid_raw),
         "packet_encoding": "xudp",
         "raw_uri": url.strip(),
     }
 
-    tls_type = str(data.get("tls", "")).lower()
+    tls_type = str(data.get("tls") or "").lower()
     if tls_type in ("tls", "1", "true"):
+        insecure_raw = data.get("allowInsecure", data.get("allow_insecure", data.get("insecure", "0")))
         tls_cfg = {
             "enabled": True,
-            "server_name": str(data.get("sni", "") or data.get("host", "") or server).strip(),
-            "insecure": str(data.get("allowInsecure", "0")).lower() in ("1", "true"),
+            "server_name": str(data.get("sni") or data.get("host") or server).strip(),
+            "insecure": _is_truthy(insecure_raw),
         }
-        fp = str(data.get("fp", "chrome") or "").strip()
-        if fp:
-            tls_cfg["utls"] = {"enabled": True, "fingerprint": fp}
-        alpn = _parse_alpn(str(data.get("alpn", "") or ""))
+        if "fp" in data:
+            fp = str(data.get("fp") or "").strip()
+            tls_cfg["utls"] = {"enabled": bool(fp), "fingerprint": fp}
+        else:
+            tls_cfg["utls"] = {"enabled": True, "fingerprint": "chrome"}
+        alpn = _parse_alpn(data.get("alpn"))
         if alpn:
             tls_cfg["alpn"] = alpn
-        cs = str(data.get("cipherSuites", "") or data.get("cipher_suites", "") or "").strip()
+        cs = str(data.get("cipherSuites") or data.get("cipher_suites") or "").strip()
         if cs:
             tls_cfg["cipher_suites"] = cs
         outbound["tls"] = tls_cfg
 
-    net_type = str(data.get("net", "tcp") or "tcp").lower()
-    host = str(data.get("host", "") or server).strip()
-    path = str(data.get("path", "/") or "/").strip()
-    header_type = str(data.get("type", "") or "").lower()
+    net_type = str(data.get("net") or "tcp").lower()
+    host = str(data.get("host") or server).strip()
+    path = str(data.get("path") or "/").strip()
+    header_type = str(data.get("type") or "").lower()
 
     if net_type == "ws":
         outbound["transport"] = {
@@ -285,11 +393,14 @@ def parse_vmess(url: str):
             "headers": {"Host": host},
         }
     elif net_type == "grpc":
-        outbound["transport"] = {
+        tr_obj = {
             "type": "grpc",
-            "service_name": str(data.get("path", "") or "").strip(),
-            "mode": str(data.get("type", "") or "").lower(),
+            "service_name": str(data.get("path") or "").strip(),
+            "mode": str(data.get("type") or "").lower(),
         }
+        if data.get("host"):
+            tr_obj["authority"] = str(data.get("host")).strip()
+        outbound["transport"] = tr_obj
     elif net_type == "httpupgrade":
         outbound["transport"] = {
             "type": "httpupgrade",
@@ -297,12 +408,16 @@ def parse_vmess(url: str):
             "host": host,
         }
     elif net_type in ("xhttp", "splithttp"):
-        outbound["transport"] = {
+        tr_obj = {
             "type": "xhttp",
             "path": path,
             "host": host,
-            "mode": str(data.get("type", "auto") or "auto"),
+            "mode": str(data.get("type") or "auto"),
         }
+        extra = _parse_extra_json(data.get("extra")) if isinstance(data.get("extra"), str) else data.get("extra")
+        if isinstance(extra, dict):
+            tr_obj["extra"] = extra
+        outbound["transport"] = tr_obj
     elif net_type in ("h2", "http"):
         outbound["transport"] = {
             "type": "http",
@@ -324,10 +439,10 @@ def parse_trojan(url: str):
     netloc, query_str, name = extract_netloc(url, "trojan")
     if "@" not in netloc:
         raise ValueError("Missing '@' in Trojan link")
-    password, server_port = netloc.split("@", 1)
+    password, server_port = netloc.rsplit("@", 1)
     server, port = _split_host_port(server_port)
 
-    query = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+    query = _parse_query_raw(query_str)
     tag = name or f"Trojan-{server}"
 
     outbound = {
@@ -352,18 +467,25 @@ def parse_trojan(url: str):
 
 def parse_ss(url: str):
     netloc, query_str, name = extract_netloc(url, "ss")
+    unquoted_fields = False
     if "@" in netloc:
-        userinfo, server_port = netloc.split("@", 1)
-        if ":" not in userinfo:
+        userinfo_raw, server_port = netloc.rsplit("@", 1)
+        userinfo_dec = urllib.parse.unquote(userinfo_raw)
+        if ":" in userinfo_dec:
+            userinfo = userinfo_dec
+            unquoted_fields = True
+        else:
             try:
-                userinfo = decode_base64(userinfo)
+                userinfo = decode_base64(userinfo_dec)
+                unquoted_fields = True
             except Exception:
-                pass
+                userinfo = userinfo_dec
     else:
         try:
-            decoded = decode_base64(netloc)
+            decoded = decode_base64(urllib.parse.unquote(netloc))
             if "@" in decoded:
-                userinfo, server_port = decoded.split("@", 1)
+                userinfo, server_port = decoded.rsplit("@", 1)
+                unquoted_fields = True
             else:
                 raise ValueError("Invalid base64 payload in Shadowsocks URL")
         except Exception:
@@ -372,10 +494,14 @@ def parse_ss(url: str):
     if ":" not in userinfo:
         raise ValueError("Shadowsocks method and password missing ':'")
     method, password = userinfo.split(":", 1)
+    if not unquoted_fields:
+        method = urllib.parse.unquote(method)
+        password = urllib.parse.unquote(password)
     server, port = _split_host_port(server_port)
 
+    query = _parse_query_raw(query_str)
     tag = name or f"SS-{server}"
-    return {
+    outbound = {
         "type": "shadowsocks",
         "tag": tag,
         "server": server,
@@ -384,30 +510,35 @@ def parse_ss(url: str):
         "password": password.strip(),
         "raw_uri": url.strip(),
     }
+    plugin = _qget(query, "plugin").strip()
+    if plugin:
+        outbound["plugin"] = plugin
+    return outbound
 
 
 def parse_hysteria2(url: str):
     scheme = "hy2" if url.lower().startswith("hy2://") else "hysteria2"
     netloc, query_str, name = extract_netloc(url, scheme)
     if "@" in netloc:
-        auth, server_port = netloc.split("@", 1)
+        auth, server_port = netloc.rsplit("@", 1)
     else:
         auth = ""
         server_port = netloc
 
-    server, port = _split_host_port(server_port)
-    query = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+    server, port, netloc_ranges = _split_host_port(server_port, allow_range=True)
+    query = _parse_query_raw(query_str)
     tag = name or f"Hy2-{server}"
 
+    insecure_val = _qget(query, "insecure", "allowinsecure", "allow_insecure", default="0")
     tls = {
         "enabled": True,
-        "server_name": urllib.parse.unquote(query.get("sni", [""])[0]) or server,
-        "insecure": (query.get("insecure", ["0"])[0] or "0").lower() in ("1", "true"),
+        "server_name": _qget(query, "sni") or server,
+        "insecure": _is_truthy(insecure_val),
     }
-    alpn = _parse_alpn(query.get("alpn", [""])[0])
+    alpn = _parse_alpn(_qget(query, "alpn"))
     if alpn:
         tls["alpn"] = alpn
-    pin = urllib.parse.unquote(query.get("pinSHA256", [""])[0]).strip()
+    pin = _qget(query, "pinsha256", "pin_sha256").strip()
     if pin:
         tls["pin_sha256"] = pin
 
@@ -421,16 +552,20 @@ def parse_hysteria2(url: str):
         "raw_uri": url.strip(),
     }
 
-    obfs = (query.get("obfs", [""])[0] or "").strip()
+    obfs = _qget(query, "obfs").strip()
     if obfs:
         outbound["obfs"] = {
             "type": obfs,
-            "password": urllib.parse.unquote(query.get("obfs-password", [""])[0]),
+            "password": _qget(query, "obfs-password", "obfs_password"),
         }
 
-    mport = (query.get("mport", [""])[0] or "").strip()
+    mport = _qget(query, "mport").strip()
     if mport:
-        outbound["server_ports"] = mport
+        mport_ranges, _ = _normalize_port_ranges(mport)
+        if mport_ranges:
+            outbound["server_ports"] = mport_ranges
+    elif netloc_ranges:
+        outbound["server_ports"] = netloc_ranges
 
     return outbound
 
@@ -439,22 +574,23 @@ def parse_tuic(url: str):
     netloc, query_str, name = extract_netloc(url, "tuic")
     if "@" not in netloc:
         raise ValueError("Missing '@' in TUIC link")
-    userinfo, server_port = netloc.split("@", 1)
+    userinfo, server_port = netloc.rsplit("@", 1)
     if ":" in userinfo:
         uuid, password = userinfo.split(":", 1)
     else:
         uuid, password = userinfo, ""
 
     server, port = _split_host_port(server_port)
-    query = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+    query = _parse_query_raw(query_str)
     tag = name or f"TUIC-{server}"
 
+    insecure_val = _qget(query, "allow_insecure", "allowinsecure", "insecure", default="0")
     tls = {
         "enabled": True,
-        "server_name": urllib.parse.unquote(query.get("sni", [""])[0]) or server,
-        "insecure": (query.get("allow_insecure", query.get("insecure", ["0"]))[0] or "0").lower() in ("1", "true"),
+        "server_name": _qget(query, "sni") or server,
+        "insecure": _is_truthy(insecure_val),
     }
-    alpn = _parse_alpn(query.get("alpn", ["h3"])[0])
+    alpn = _parse_alpn(_qget(query, "alpn", default="h3"))
     if alpn:
         tls["alpn"] = alpn
 
@@ -465,182 +601,265 @@ def parse_tuic(url: str):
         "server_port": port,
         "uuid": urllib.parse.unquote(uuid.strip()),
         "password": urllib.parse.unquote(password.strip()),
-        "congestion_control": (query.get("congestion_control", ["bbr"])[0] or "bbr").strip(),
-        "udp_relay_mode": (query.get("udp_relay_mode", ["native"])[0] or "native").strip(),
+        "congestion_control": (_qget(query, "congestion_control", default="bbr") or "bbr").strip(),
+        "udp_relay_mode": (_qget(query, "udp_relay_mode", default="native") or "native").strip(),
         "tls": tls,
         "raw_uri": url.strip(),
     }
 
 
+def _parse_clash_proxy(p: dict):
+    """Parses a single Clash YAML proxy dict, returning outbound dict or None."""
+    p_type = str(p.get("type") or "").lower()
+    server = str(p.get("server") or "").strip().strip("[]")
+    if not server:
+        return None
+    tag = str(p.get("name") or server)
+    port_raw = p.get("port")
+    if port_raw is None or str(port_raw).strip() == "":
+        return None
+    port_ranges, first_port = _normalize_port_ranges(str(port_raw))
+    port = first_port if first_port is not None else int(str(port_raw).strip())
+    sni = str(p.get("servername") or p.get("sni") or server).strip()
+    net = str(p.get("network") or "tcp").lower()
+
+    def _build_clash_transport():
+        if net == "ws":
+            ws_opts = p.get("ws-opts") if isinstance(p.get("ws-opts"), dict) else {}
+            return {
+                "type": "ws",
+                "path": str(ws_opts.get("path") or "/"),
+                "headers": ws_opts.get("headers") if isinstance(ws_opts.get("headers"), dict) else {},
+            }
+        if net == "grpc":
+            grpc_opts = p.get("grpc-opts") if isinstance(p.get("grpc-opts"), dict) else {}
+            return {
+                "type": "grpc",
+                "service_name": str(grpc_opts.get("grpc-service-name") or ""),
+            }
+        if net == "httpupgrade":
+            hu_opts = p.get("httpupgrade-opts") if isinstance(p.get("httpupgrade-opts"), dict) else {}
+            return {
+                "type": "httpupgrade",
+                "path": str(hu_opts.get("path") or "/"),
+                "host": str(hu_opts.get("host") or server),
+            }
+        if net in ("xhttp", "splithttp"):
+            xh_opts = p.get("xhttp-opts") if isinstance(p.get("xhttp-opts"), dict) else {}
+            return {
+                "type": "xhttp",
+                "path": str(xh_opts.get("path") or "/"),
+                "host": str(xh_opts.get("host") or server),
+                "mode": str(xh_opts.get("mode") or "auto"),
+            }
+        if net in ("h2", "http"):
+            h2_opts = p.get("h2-opts") if isinstance(p.get("h2-opts"), dict) else {}
+            hosts = h2_opts.get("host")
+            if isinstance(hosts, str):
+                hosts = [h.strip() for h in hosts.split(",") if h.strip()]
+            elif not isinstance(hosts, list):
+                hosts = [server]
+            return {
+                "type": "http",
+                "path": str(h2_opts.get("path") or "/"),
+                "host": hosts or [server],
+            }
+        return None
+
+    if p_type == "vless":
+        ob = {
+            "type": "vless",
+            "tag": tag,
+            "server": server,
+            "server_port": port,
+            "uuid": str(p.get("uuid") or ""),
+            "encryption": str(p.get("encryption") or "none"),
+        }
+        if p.get("flow"):
+            ob["flow"] = str(p.get("flow"))
+        if p.get("tls"):
+            tls_obj = {
+                "enabled": True,
+                "server_name": sni,
+                "insecure": bool(p.get("skip-cert-verify", False)),
+            }
+            if p.get("client-fingerprint"):
+                tls_obj["utls"] = {"enabled": True, "fingerprint": str(p.get("client-fingerprint"))}
+            alpn = _parse_alpn(p.get("alpn"))
+            if alpn:
+                tls_obj["alpn"] = alpn
+            ro = p.get("reality-opts")
+            if isinstance(ro, dict):
+                tls_obj["reality"] = {
+                    "enabled": True,
+                    "public_key": str(ro.get("public-key") or ""),
+                    "short_id": str(ro.get("short-id") if ro.get("short-id") is not None else ""),
+                }
+            ob["tls"] = tls_obj
+        tr_obj = _build_clash_transport()
+        if tr_obj:
+            ob["transport"] = tr_obj
+        return ob
+
+    if p_type == "vmess":
+        aid = p.get("alterId")
+        ob = {
+            "type": "vmess",
+            "tag": tag,
+            "server": server,
+            "server_port": port,
+            "uuid": str(p.get("uuid") or ""),
+            "security": str(p.get("cipher") or "auto"),
+            "alter_id": int(aid) if aid is not None and str(aid).strip() != "" else 0,
+        }
+        if p.get("tls"):
+            tls_obj = {
+                "enabled": True,
+                "server_name": sni,
+                "insecure": bool(p.get("skip-cert-verify", False)),
+            }
+            if p.get("client-fingerprint"):
+                tls_obj["utls"] = {"enabled": True, "fingerprint": str(p.get("client-fingerprint"))}
+            alpn = _parse_alpn(p.get("alpn"))
+            if alpn:
+                tls_obj["alpn"] = alpn
+            ob["tls"] = tls_obj
+        tr_obj = _build_clash_transport()
+        if tr_obj:
+            ob["transport"] = tr_obj
+        return ob
+
+    if p_type == "trojan":
+        tls_obj = {
+            "enabled": True,
+            "server_name": str(p.get("sni") or p.get("servername") or server).strip(),
+            "insecure": bool(p.get("skip-cert-verify", False)),
+        }
+        if p.get("client-fingerprint"):
+            tls_obj["utls"] = {"enabled": True, "fingerprint": str(p.get("client-fingerprint"))}
+        alpn = _parse_alpn(p.get("alpn"))
+        if alpn:
+            tls_obj["alpn"] = alpn
+        ob = {
+            "type": "trojan",
+            "tag": tag,
+            "server": server,
+            "server_port": port,
+            "password": str(p.get("password") or ""),
+            "tls": tls_obj,
+        }
+        tr_obj = _build_clash_transport()
+        if tr_obj:
+            ob["transport"] = tr_obj
+        return ob
+
+    if p_type in ("ss", "shadowsocks"):
+        return {
+            "type": "shadowsocks",
+            "tag": tag,
+            "server": server,
+            "server_port": port,
+            "method": str(p.get("cipher") or ""),
+            "password": str(p.get("password") or ""),
+        }
+
+    if p_type in ("hysteria2", "hy2"):
+        tls_obj = {
+            "enabled": True,
+            "server_name": str(p.get("sni") or server).strip(),
+            "insecure": bool(p.get("skip-cert-verify", False)),
+        }
+        alpn = _parse_alpn(p.get("alpn"))
+        if alpn:
+            tls_obj["alpn"] = alpn
+        ob = {
+            "type": "hysteria2",
+            "tag": tag,
+            "server": server,
+            "server_port": port,
+            "password": str(p.get("password") or ""),
+            "tls": tls_obj,
+        }
+        if p.get("obfs"):
+            ob["obfs"] = {
+                "type": str(p.get("obfs")),
+                "password": str(p.get("obfs-password") or ""),
+            }
+        ports_val = p.get("ports") or ""
+        if ports_val:
+            parsed_ranges, _ = _normalize_port_ranges(str(ports_val))
+            if parsed_ranges:
+                ob["server_ports"] = parsed_ranges
+        elif port_ranges and "-" in str(port_raw):
+            ob["server_ports"] = port_ranges
+        return ob
+
+    if p_type == "tuic":
+        alpn = _parse_alpn(p.get("alpn")) or ["h3"]
+        return {
+            "type": "tuic",
+            "tag": tag,
+            "server": server,
+            "server_port": port,
+            "uuid": str(p.get("uuid") or ""),
+            "password": str(p.get("password") or ""),
+            "congestion_control": str(p.get("congestion-controller") or "bbr"),
+            "udp_relay_mode": str(p.get("udp-relay-mode") or "native"),
+            "tls": {
+                "enabled": True,
+                "server_name": str(p.get("sni") or server).strip(),
+                "insecure": bool(p.get("skip-cert-verify", False)),
+                "alpn": alpn,
+            },
+        }
+
+    return None
+
+
 def parse_clash_yaml(content: str):
-    """Parses Clash YAML proxies into normalized outbounds."""
+    """Parses Clash YAML proxies into normalized outbounds, isolating per-proxy errors."""
+    if yaml is None:
+        return []
     try:
         data = yaml.safe_load(content)
-        if not isinstance(data, dict) or "proxies" not in data:
-            return []
-        proxies = data.get("proxies", [])
-        servers = []
-        for p in proxies:
-            if not isinstance(p, dict):
-                continue
-            p_type = str(p.get("type", "")).lower()
-            tag = str(p.get("name", p.get("server", "Clash-Node")))
-            server = str(p.get("server", "")).strip()
-            port = int(p.get("port", 443))
-
-            if p_type == "vless":
-                ob = {
-                    "type": "vless",
-                    "tag": tag,
-                    "server": server,
-                    "server_port": port,
-                    "uuid": str(p.get("uuid", "")),
-                    "encryption": str(p.get("encryption", "none") or "none"),
-                }
-                if p.get("flow"):
-                    ob["flow"] = p.get("flow")
-                if p.get("tls"):
-                    ob["tls"] = {
-                        "enabled": True,
-                        "server_name": p.get("servername", server),
-                        "insecure": bool(p.get("skip-cert-verify", False)),
-                    }
-                    if p.get("client-fingerprint"):
-                        ob["tls"]["utls"] = {"enabled": True, "fingerprint": p.get("client-fingerprint")}
-                    if p.get("alpn"):
-                        ob["tls"]["alpn"] = list(p.get("alpn"))
-                    if p.get("reality-opts"):
-                        ro = p.get("reality-opts")
-                        ob["tls"]["reality"] = {
-                            "enabled": True,
-                            "public_key": ro.get("public-key", ""),
-                            "short_id": ro.get("short-id", ""),
-                        }
-                net = str(p.get("network", "tcp")).lower()
-                if net == "ws":
-                    ws_opts = p.get("ws-opts", {}) or {}
-                    ob["transport"] = {
-                        "type": "ws",
-                        "path": ws_opts.get("path", "/"),
-                        "headers": ws_opts.get("headers", {}),
-                    }
-                elif net == "grpc":
-                    grpc_opts = p.get("grpc-opts", {}) or {}
-                    ob["transport"] = {
-                        "type": "grpc",
-                        "service_name": grpc_opts.get("grpc-service-name", ""),
-                    }
-                servers.append(ob)
-
-            elif p_type == "vmess":
-                ob = {
-                    "type": "vmess",
-                    "tag": tag,
-                    "server": server,
-                    "server_port": port,
-                    "uuid": str(p.get("uuid", "")),
-                    "security": p.get("cipher", "auto"),
-                    "alter_id": int(p.get("alterId", 0)),
-                }
-                if p.get("tls"):
-                    ob["tls"] = {
-                        "enabled": True,
-                        "server_name": p.get("servername", server),
-                        "insecure": bool(p.get("skip-cert-verify", False)),
-                    }
-                if p.get("network") == "ws":
-                    ws_opts = p.get("ws-opts", {}) or {}
-                    ob["transport"] = {
-                        "type": "ws",
-                        "path": ws_opts.get("path", "/"),
-                        "headers": ws_opts.get("headers", {}),
-                    }
-                servers.append(ob)
-
-            elif p_type == "trojan":
-                ob = {
-                    "type": "trojan",
-                    "tag": tag,
-                    "server": server,
-                    "server_port": port,
-                    "password": str(p.get("password", "")),
-                    "tls": {
-                        "enabled": True,
-                        "server_name": p.get("sni", server),
-                        "insecure": bool(p.get("skip-cert-verify", False)),
-                    },
-                }
-                if p.get("network") == "ws":
-                    ws_opts = p.get("ws-opts", {}) or {}
-                    ob["transport"] = {
-                        "type": "ws",
-                        "path": ws_opts.get("path", "/"),
-                        "headers": ws_opts.get("headers", {}),
-                    }
-                elif p.get("network") == "grpc":
-                    grpc_opts = p.get("grpc-opts", {}) or {}
-                    ob["transport"] = {
-                        "type": "grpc",
-                        "service_name": grpc_opts.get("grpc-service-name", ""),
-                    }
-                servers.append(ob)
-
-            elif p_type in ("ss", "shadowsocks"):
-                servers.append({
-                    "type": "shadowsocks",
-                    "tag": tag,
-                    "server": server,
-                    "server_port": port,
-                    "method": str(p.get("cipher", "")),
-                    "password": str(p.get("password", "")),
-                })
-
-            elif p_type in ("hysteria2", "hy2"):
-                ob = {
-                    "type": "hysteria2",
-                    "tag": tag,
-                    "server": server,
-                    "server_port": port,
-                    "password": str(p.get("password", "")),
-                    "tls": {
-                        "enabled": True,
-                        "server_name": p.get("sni", server),
-                        "insecure": bool(p.get("skip-cert-verify", False)),
-                    },
-                }
-                if p.get("obfs"):
-                    ob["obfs"] = {
-                        "type": str(p.get("obfs")),
-                        "password": str(p.get("obfs-password", "")),
-                    }
-                servers.append(ob)
-
-            elif p_type == "tuic":
-                servers.append({
-                    "type": "tuic",
-                    "tag": tag,
-                    "server": server,
-                    "server_port": port,
-                    "uuid": str(p.get("uuid", "")),
-                    "password": str(p.get("password", "")),
-                    "congestion_control": str(p.get("congestion-controller", "bbr")),
-                    "udp_relay_mode": str(p.get("udp-relay-mode", "native")),
-                    "tls": {
-                        "enabled": True,
-                        "server_name": p.get("sni", server),
-                        "insecure": bool(p.get("skip-cert-verify", False)),
-                        "alpn": list(p.get("alpn", ["h3"])),
-                    },
-                })
-
-        return servers
     except Exception:
         return []
+    if not isinstance(data, dict) or not isinstance(data.get("proxies"), list):
+        return []
+
+    servers = []
+    for p in data["proxies"]:
+        if not isinstance(p, dict):
+            continue
+        try:
+            ob = _parse_clash_proxy(p)
+            if ob:
+                servers.append(ob)
+        except Exception:
+            continue
+    return servers
+
+
+def _try_parse_singbox_json(text: str):
+    if not (text.startswith("{") and "outbounds" in text):
+        return None
+    try:
+        sb_data = json.loads(text)
+        if not isinstance(sb_data, dict):
+            return None
+        supported = ("vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic")
+        raw_outbounds = sb_data.get("outbounds", [])
+        if not isinstance(raw_outbounds, list):
+            return None
+        valid = [o for o in raw_outbounds if isinstance(o, dict) and o.get("type") in supported]
+        return valid or None
+    except Exception:
+        return None
 
 
 def parse_raw_text(raw_text: str):
     """Extracts all supported proxy links from raw or base64 text."""
-    raw_text = raw_text.strip()
+    raw_text = (raw_text or "").lstrip("\ufeff").strip()
     if not raw_text:
         return []
 
@@ -651,23 +870,20 @@ def parse_raw_text(raw_text: str):
             return clash_servers
 
     # 2. Try Sing-box JSON
-    if raw_text.startswith("{") and "outbounds" in raw_text:
-        try:
-            sb_data = json.loads(raw_text)
-            supported = ("vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic")
-            valid = [o for o in sb_data.get("outbounds", []) if o.get("type") in supported]
-            if valid:
-                return valid
-        except Exception:
-            pass
+    sb_servers = _try_parse_singbox_json(raw_text)
+    if sb_servers:
+        return sb_servers
 
     # 3. Try Base64 decoding
     working_text = raw_text
     try:
-        decoded = decode_base64(raw_text)
-        if any(
-            scheme in decoded.lower()
-            for scheme in ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "proxies:")
+        decoded = decode_base64(raw_text).lstrip("\ufeff").strip()
+        if decoded and (
+            any(
+                scheme in decoded.lower()
+                for scheme in ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "proxies:")
+            )
+            or (decoded.startswith("{") and "outbounds" in decoded)
         ):
             working_text = decoded
     except Exception:
@@ -678,10 +894,14 @@ def parse_raw_text(raw_text: str):
         if clash_servers:
             return clash_servers
 
+    sb_servers = _try_parse_singbox_json(working_text)
+    if sb_servers:
+        return sb_servers
+
     # 4. Parse line-by-line URI links
     servers = []
     for line in working_text.splitlines():
-        line = line.strip()
+        line = line.lstrip("\ufeff").strip()
         if not line:
             continue
         try:
@@ -705,8 +925,25 @@ def parse_raw_text(raw_text: str):
     return servers
 
 
-def fetch_subscription_url(url: str):
-    """Fetches a subscription link with multi-User-Agent failover."""
+def _decode_http_body(resp) -> str:
+    """Decodes HTTP response body as UTF-8 when charset is absent or erroneously ISO-8859-1."""
+    encoding = (getattr(resp, "encoding", None) or "").lower()
+    content = getattr(resp, "content", None)
+    if isinstance(content, (bytes, bytearray)):
+        if not encoding or encoding in ("iso-8859-1", "latin-1", "ascii"):
+            return content.decode("utf-8-sig", errors="replace").strip()
+        try:
+            return content.decode(encoding, errors="replace").lstrip("\ufeff").strip()
+        except Exception:
+            return content.decode("utf-8-sig", errors="replace").strip()
+    return (getattr(resp, "text", "") or "").lstrip("\ufeff").strip()
+
+
+def fetch_subscription_url(url: str, verify_tls: bool = True):
+    """Fetches a subscription link with multi-User-Agent failover and strict TLS by default."""
+    if requests is None:
+        return "", "Python 'requests' package is not installed."
+
     user_agents = [
         "PattN/8.0.6",
         "v2rayN/8.0.6",
@@ -716,27 +953,74 @@ def fetch_subscription_url(url: str):
     ]
 
     last_error = ""
-    for ua in user_agents:
-        try:
-            headers = {"User-Agent": ua, "Accept": "*/*"}
-            resp = requests.get(url, headers=headers, timeout=25, verify=False, allow_redirects=True)
-            if resp.status_code == 200 and resp.text.strip():
-                return resp.text.strip(), ""
-            last_error = f"HTTP status {resp.status_code}"
-        except Exception as e:
-            last_error = str(e)
+    fallback_body = ""
+    proxy_error_cls = getattr(requests.exceptions, "ProxyError", ())
+    fatal_network_cls = (
+        getattr(requests.exceptions, "ConnectionError", ()),
+        getattr(requests.exceptions, "Timeout", ()),
+    )
+    ssl_error_cls = getattr(requests.exceptions, "SSLError", ())
 
-    return "", last_error
+    for trust_env in (True, False):
+        session = requests.Session()
+        session.trust_env = trust_env
+        try:
+            retry_without_proxy = False
+            for ua in user_agents:
+                try:
+                    headers = {"User-Agent": ua, "Accept": "*/*"}
+                    resp = session.get(
+                        url,
+                        headers=headers,
+                        timeout=(8, 15),
+                        verify=verify_tls,
+                        allow_redirects=True,
+                    )
+                    if resp.status_code == 200:
+                        body = _decode_http_body(resp)
+                        if body:
+                            if parse_raw_text(body):
+                                return body, ""
+                            fallback_body = fallback_body or body
+                            last_error = "HTTP 200 returned unrecognized subscription format"
+                            continue
+                        last_error = "HTTP 200 returned empty response"
+                    else:
+                        last_error = f"HTTP status {resp.status_code}"
+                except proxy_error_cls as e:
+                    last_error = str(e)
+                    if trust_env:
+                        retry_without_proxy = True
+                    break
+                except ssl_error_cls as e:
+                    last_error = str(e)
+                    break
+                except fatal_network_cls as e:
+                    last_error = str(e)
+                    break
+                except Exception as e:
+                    last_error = str(e)
+
+            if not retry_without_proxy:
+                break
+        finally:
+            try:
+                session.close()
+            except Exception:
+                pass
+
+    return fallback_body, last_error
 
 
 def fetch_subscription(url_or_config: str):
     """Unified handler that fetches links or parses direct config blocks."""
-    url_or_config = url_or_config.strip()
+    url_or_config = (url_or_config or "").lstrip("\ufeff").strip()
     if not url_or_config:
         return [], "Please enter a subscription link or paste config text."
 
     content = url_or_config
-    if url_or_config.startswith("http://") or url_or_config.startswith("https://"):
+    low_input = url_or_config.lower()
+    if low_input.startswith("http://") or low_input.startswith("https://"):
         content, err = fetch_subscription_url(url_or_config)
         if not content:
             friendly_hint = ""
@@ -758,7 +1042,11 @@ def fetch_subscription(url_or_config: str):
 def get_combined_servers(subscriptions: list, active_sub_id: str = "all") -> list:
     """Returns servers filtered by active_sub_id (or all enabled subscriptions)."""
     combined = []
+    if not isinstance(subscriptions, list):
+        return combined
     for sub in subscriptions:
+        if not isinstance(sub, dict):
+            continue
         sub_id = sub.get("id", "")
         if active_sub_id != "all" and sub_id != active_sub_id:
             continue
@@ -766,45 +1054,24 @@ def get_combined_servers(subscriptions: list, active_sub_id: str = "all") -> lis
             continue
 
         sub_name = sub.get("name", "Sub")
-        for s in sub.get("servers", []):
+        sub_servers = sub.get("servers")
+        if not isinstance(sub_servers, list):
+            continue
+        for s in sub_servers:
+            if not isinstance(s, dict):
+                continue
             s_copy = dict(s)
             s_copy["sub_id"] = sub_id
             s_copy["sub_name"] = sub_name
-            clean_tag = s.get("tag", "Server").strip()
-            proto = s.get("type", "vless").upper()
+            clean_tag = str(s.get("tag") or "Server").strip()
+            proto = str(s.get("type") or "vless").upper()
             s_copy["full_display_tag"] = f"[{sub_name}] [{proto}] {clean_tag}"
             combined.append(s_copy)
     return combined
 
 
-def save_servers(url: str, servers: list, settings: dict = None, subscriptions: list = None, active_sub_id: str = None):
-    data = load_servers()
-    if subscriptions is not None:
-        data["subscriptions"] = subscriptions
-    if active_sub_id is not None:
-        data["active_sub_id"] = active_sub_id
-
-    subs = data.get("subscriptions", [])
-    if subs:
-        cur_active = data.get("active_sub_id", "all")
-        data["servers"] = get_combined_servers(subs, cur_active)
-        first_sub = next((s for s in subs if s.get("id") == cur_active), subs[0])
-        data["url"] = first_sub.get("url", url)
-    else:
-        data["url"] = url
-        data["servers"] = servers
-
-    if settings:
-        if "settings" not in data:
-            data["settings"] = {}
-        data["settings"].update(settings)
-
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
-
-
-def load_servers():
-    default_data = {
+def _default_data():
+    return {
         "url": "",
         "servers": [],
         "subscriptions": [],
@@ -819,36 +1086,114 @@ def load_servers():
             "language": "fa",
         },
     }
+
+
+def _load_servers_unlocked():
+    default_data = _default_data()
     if os.path.exists(DATA_FILE):
         try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
+            with open(DATA_FILE, "r", encoding="utf-8-sig") as f:
                 d = json.load(f)
-                if "settings" not in d:
-                    d["settings"] = default_data["settings"]
-                else:
-                    for k, v in default_data["settings"].items():
-                        if k not in d["settings"]:
-                            d["settings"][k] = v
+            if not isinstance(d, dict):
+                raise ValueError("servers.json root must be a JSON object")
 
-                if "subscriptions" not in d or not isinstance(d.get("subscriptions"), list):
-                    d["subscriptions"] = []
-                    if d.get("url") or d.get("servers"):
-                        d["subscriptions"].append({
-                            "id": "sub_1",
-                            "name": "Main Subscription",
-                            "url": d.get("url", ""),
-                            "servers": d.get("servers", []),
-                            "updated_at": "Imported",
-                            "enabled": True,
-                        })
+            if not isinstance(d.get("settings"), dict):
+                d["settings"] = dict(default_data["settings"])
+            else:
+                for k, v in default_data["settings"].items():
+                    if k not in d["settings"]:
+                        d["settings"][k] = v
 
-                if "active_sub_id" not in d:
-                    d["active_sub_id"] = "all"
+            if not isinstance(d.get("subscriptions"), list):
+                d["subscriptions"] = []
+                if d.get("url") or d.get("servers"):
+                    legacy_servers = d.get("servers") if isinstance(d.get("servers"), list) else []
+                    d["subscriptions"].append({
+                        "id": "sub_1",
+                        "name": "Main Subscription",
+                        "url": d.get("url", ""),
+                        "servers": legacy_servers,
+                        "updated_at": "Imported",
+                        "enabled": True,
+                    })
+            else:
+                for sub in d["subscriptions"]:
+                    if isinstance(sub, dict) and not isinstance(sub.get("servers"), list):
+                        sub["servers"] = []
 
-                if d.get("subscriptions"):
-                    d["servers"] = get_combined_servers(d["subscriptions"], d.get("active_sub_id", "all"))
+            if "active_sub_id" not in d:
+                d["active_sub_id"] = "all"
 
-                return d
+            if d.get("subscriptions"):
+                d["servers"] = get_combined_servers(d["subscriptions"], d.get("active_sub_id", "all"))
+            elif not isinstance(d.get("servers"), list):
+                d["servers"] = []
+
+            return d
         except Exception:
-            pass
+            try:
+                backup_path = f"{DATA_FILE}.corrupt.{int(time.time())}"
+                shutil.copy2(DATA_FILE, backup_path)
+            except Exception:
+                pass
     return default_data
+
+
+def _atomic_write_json(path: str, payload: dict):
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent,
+            prefix=".servers_",
+            suffix=".tmp",
+            delete=False,
+        ) as tf:
+            tmp_path = tf.name
+            json.dump(payload, tf, indent=4, ensure_ascii=False)
+            tf.flush()
+            try:
+                os.fsync(tf.fileno())
+            except Exception:
+                pass
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+
+def save_servers(url: str, servers: list, settings: dict = None, subscriptions: list = None, active_sub_id: str = None):
+    with _STORAGE_LOCK:
+        data = _load_servers_unlocked()
+        if subscriptions is not None:
+            data["subscriptions"] = subscriptions
+        if active_sub_id is not None:
+            data["active_sub_id"] = active_sub_id
+
+        subs = data.get("subscriptions", [])
+        if subs:
+            cur_active = data.get("active_sub_id", "all")
+            data["servers"] = get_combined_servers(subs, cur_active)
+            first_sub = next((s for s in subs if isinstance(s, dict) and s.get("id") == cur_active), subs[0])
+            data["url"] = first_sub.get("url", url) if isinstance(first_sub, dict) else url
+        else:
+            data["url"] = url
+            data["servers"] = servers if isinstance(servers, list) else []
+
+        if settings:
+            if not isinstance(data.get("settings"), dict):
+                data["settings"] = {}
+            data["settings"].update(settings)
+
+        _atomic_write_json(DATA_FILE, data)
+
+
+def load_servers():
+    with _STORAGE_LOCK:
+        return _load_servers_unlocked()

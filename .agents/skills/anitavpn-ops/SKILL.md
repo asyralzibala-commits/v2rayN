@@ -27,13 +27,13 @@ Whenever starting work in the `ANITAVPN` repository root (`asyralzibala-commits/
    - Never force-push `master` without explicit user confirmation.
 
 3. **Build, Test & Release Commands:**
-   - **Anita VPN Skin (`anita-ui/`, v3.0.0 — Material 3 Expressive UI + PattN Engine):**
+   - **Anita VPN Skin (`anita-ui/`, v3.0.1 — Material 3 Expressive UI + PattN Engine):**
      - Engine source: `patterniha/PattN` (`8.0.6-P51`), bundled under `patten/` (`PattN.exe`, `xray.exe`, `sing-box.exe`, `aether.exe`, `mihomo.exe`, `geoip.dat`, `geosite.dat`).
      - Python unit tests:
        ```bash
        PYTHONPATH=anita-ui python -m unittest discover -s anita-ui/tests -v
        ```
-     - Windows CI/Release build: `.github/workflows/build-anita-windows.yml` (builds `AnitaVPN_Portable_v3.0.0.zip` & `AnitaVPN_Setup_v3.0.0.exe`; dispatch with `publish_release=true` to publish a GitHub Release).
+     - Windows CI/Release build: `.github/workflows/build-anita-windows.yml` (builds `AnitaVPN_Portable_v3.0.1.zip` & `AnitaVPN_Setup_v3.0.1.exe`; dispatch with `publish_release=true` to publish a GitHub Release).
    - **Upstream C# Solution (`v2rayN/`):**
      - **SDK:** `.NET 10 SDK` (`net10.0`; Windows WPF requires Windows SDK `net10.0-windows10.0.19041.0`).
      - **Tests:**

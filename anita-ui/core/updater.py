@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -11,11 +12,13 @@ import threading
 import time
 import zipfile
 
-import requests
+try:
+    import requests
+except ImportError:
+    requests = None
 
 from core.i18n import tr
-from core.paths import get_base_dir, get_data_dir, get_patten_bin_dir, get_patten_dir
-from core.vpn import set_windows_system_proxy
+from core.paths import get_data_dir, get_patten_bin_dir, get_patten_dir
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -25,6 +28,7 @@ PATTEN_UPSTREAM_REPO = "patterniha/PattN"
 ANITA_RELEASE_REPO = "asyralzibala-commits/v2rayN"
 CURRENT_VERSION = "v3.0.1"
 DEFAULT_PATTEN_TAG = "8.0.6-P51"
+_ENGINE_PROCESSES = ("PattN.exe", "xray.exe", "sing-box.exe", "aether.exe", "mihomo.exe")
 
 
 class SmartDownloader:
@@ -40,12 +44,15 @@ class SmartDownloader:
 
     @staticmethod
     def get_session(trust_env=False):
+        if requests is None:
+            raise RuntimeError("Python 'requests' package is not installed.")
+        ver = CURRENT_VERSION.lstrip("v")
         s = requests.Session()
         s.trust_env = trust_env
         s.headers.update({
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 AnitaVPN/3.0.1"
+                f"(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 AnitaVPN/{ver}"
             )
         })
         return s
@@ -66,14 +73,10 @@ class SmartDownloader:
                 r = s_proxy.request(method, url, timeout=timeout, stream=stream, **kwargs)
                 if r.status_code < 400:
                     return r
+                r.close()
                 errors.append(f"VPN Proxy HTTP {r.status_code}")
             except Exception as e:
                 errors.append(f"VPN Proxy: {type(e).__name__}")
-        else:
-            try:
-                set_windows_system_proxy(False)
-            except Exception:
-                pass
 
         # Strategy 2: Direct connection
         try:
@@ -81,6 +84,7 @@ class SmartDownloader:
             r = s_direct.request(method, url, timeout=timeout, stream=stream, **kwargs)
             if r.status_code < 400:
                 return r
+            r.close()
             errors.append(f"Direct HTTP {r.status_code}")
         except Exception as e:
             errors.append(f"Direct: {type(e).__name__}")
@@ -91,6 +95,7 @@ class SmartDownloader:
             r = s_std.request(method, url, timeout=timeout, stream=stream, **kwargs)
             if r.status_code < 400:
                 return r
+            r.close()
             errors.append(f"Standard HTTP {r.status_code}")
         except Exception as e:
             errors.append(f"Standard: {type(e).__name__}")
@@ -98,57 +103,88 @@ class SmartDownloader:
         raise RuntimeError(f"Connection failed for {url}: {'; '.join(errors)}")
 
     @classmethod
-    def get_json_with_mirrors(cls, repo, timeout=12):
-        urls = [
-            f"https://api.github.com/repos/{repo}/releases/latest",
-            f"https://ghfast.top/https://api.github.com/repos/{repo}/releases/latest",
-            f"https://gh-proxy.com/https://api.github.com/repos/{repo}/releases/latest",
-        ]
+    def get_json_with_mirrors(cls, repo, timeout=12, official_only=False):
+        urls = [f"https://api.github.com/repos/{repo}/releases/latest"]
+        if not official_only:
+            urls.extend([
+                f"https://ghfast.top/https://api.github.com/repos/{repo}/releases/latest",
+                f"https://gh-proxy.com/https://api.github.com/repos/{repo}/releases/latest",
+            ])
         for u in urls:
             try:
                 r = cls.request_with_fallback("GET", u, timeout=timeout)
-                return r.json()
+                try:
+                    data = r.json()
+                finally:
+                    r.close()
+                if isinstance(data, dict) and "tag_name" in data and isinstance(data.get("assets"), list):
+                    return data
             except Exception:
                 continue
         return None
 
     @classmethod
-    def download_with_mirrors(cls, candidate_urls, target_path, min_bytes=1000, timeout=60, progress_cb=None):
+    def download_with_mirrors(
+        cls,
+        candidate_urls,
+        target_path,
+        min_bytes=1000,
+        timeout=60,
+        progress_cb=None,
+        expected_size=None,
+        expected_sha256=None,
+    ):
         temp_path = target_path + ".tmp"
         last_error = None
 
         for url in candidate_urls:
+            r = None
             try:
                 r = cls.request_with_fallback("GET", url, timeout=timeout, stream=True)
-                total_size = int(r.headers.get("content-length", 0))
+                try:
+                    total_size = int(r.headers.get("content-length") or 0)
+                except (ValueError, TypeError):
+                    total_size = 0
                 downloaded = 0
+                hasher = hashlib.sha256() if expected_sha256 else None
 
                 with open(temp_path, "wb") as f:
                     for chunk in r.iter_content(chunk_size=65536):
                         if chunk:
                             f.write(chunk)
                             downloaded += len(chunk)
-                            if progress_cb and total_size > 0:
-                                pct = min(100, int((downloaded / total_size) * 100))
+                            if hasher is not None:
+                                hasher.update(chunk)
+                            denom = expected_size if expected_size and expected_size > 0 else total_size
+                            if progress_cb and denom > 0:
+                                pct = min(100, int((downloaded / denom) * 100))
                                 progress_cb(pct)
 
-                if os.path.exists(temp_path) and os.path.getsize(temp_path) >= min_bytes:
-                    if os.path.exists(target_path):
-                        try:
-                            os.remove(target_path)
-                        except Exception:
-                            bak_path = target_path + ".bak"
-                            if os.path.exists(bak_path):
-                                try:
-                                    os.remove(bak_path)
-                                except Exception:
-                                    pass
+                if total_size > 0 and downloaded != total_size:
+                    raise RuntimeError(f"Incomplete download: got {downloaded} of {total_size} bytes")
+                if expected_size and expected_size > 0 and downloaded != expected_size:
+                    raise RuntimeError(f"Size mismatch: got {downloaded}, expected {expected_size} bytes")
+                if downloaded < min_bytes:
+                    raise RuntimeError(f"Downloaded file too small: {downloaded} bytes (< {min_bytes})")
+                if hasher is not None and hasher.hexdigest().lower() != str(expected_sha256).strip().lower():
+                    raise RuntimeError("SHA-256 integrity check failed")
+
+                if os.path.exists(target_path):
+                    try:
+                        os.remove(target_path)
+                    except Exception:
+                        bak_path = target_path + ".bak"
+                        if os.path.exists(bak_path):
                             try:
-                                os.rename(target_path, bak_path)
+                                os.remove(bak_path)
                             except Exception:
                                 pass
-                    os.replace(temp_path, target_path)
-                    return True
+                        try:
+                            os.rename(target_path, bak_path)
+                        except Exception:
+                            pass
+                os.replace(temp_path, target_path)
+                return True
             except Exception as e:
                 last_error = e
                 if os.path.exists(temp_path):
@@ -157,8 +193,29 @@ class SmartDownloader:
                     except Exception:
                         pass
                 continue
+            finally:
+                if r is not None:
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
 
         raise RuntimeError(f"Download failed across all mirrors for {os.path.basename(target_path)}: {last_error}")
+
+
+def _safe_extract_zip(zip_path: str, extract_dir: str, max_total_bytes: int = 1_500_000_000):
+    """Safely extracts a zip file rejecting path traversal and excessive decompression."""
+    base_abs = os.path.abspath(extract_dir)
+    total_uncompressed = 0
+    with zipfile.ZipFile(zip_path, "r") as z:
+        for info in z.infolist():
+            dest_path = os.path.abspath(os.path.join(base_abs, info.filename))
+            if os.path.commonpath([base_abs, dest_path]) != base_abs:
+                raise RuntimeError(f"Unsafe archive member path: {info.filename}")
+            total_uncompressed += max(0, info.file_size)
+            if total_uncompressed > max_total_bytes:
+                raise RuntimeError("Archive exceeds maximum allowed uncompressed size")
+        z.extractall(base_abs)
 
 
 class AutoUpdater:
@@ -197,44 +254,72 @@ class AutoUpdater:
         except Exception:
             pass
 
+    def _stop_engine_processes(self):
+        if sys.platform != "win32":
+            return
+        for proc_name in _ENGINE_PROCESSES:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", proc_name],
+                    capture_output=True,
+                    timeout=5,
+                    creationflags=CREATE_NO_WINDOW,
+                )
+            except Exception:
+                pass
+        time.sleep(0.25)
+
     def _safe_replace_binary(self, target_exe, new_exe_path, proc_name):
-        """Atomically replaces an executable, handling file locks gracefully."""
+        """Atomically replaces a binary, rolling back backup if os.replace fails."""
         if not os.path.exists(new_exe_path):
             return False
         os.makedirs(os.path.dirname(target_exe), exist_ok=True)
 
         bak_exe = target_exe + ".bak"
+        moved_to_bak = False
         if os.path.exists(bak_exe):
             try:
                 os.remove(bak_exe)
             except Exception:
-                pass
+                bak_exe = f"{target_exe}.{int(time.time())}.bak"
 
         try:
             if os.path.exists(target_exe):
                 os.rename(target_exe, bak_exe)
+                moved_to_bak = True
             os.replace(new_exe_path, target_exe)
             return True
         except Exception:
-            pass
+            if moved_to_bak and os.path.exists(bak_exe) and not os.path.exists(target_exe):
+                try:
+                    os.rename(bak_exe, target_exe)
+                except Exception:
+                    pass
 
         try:
-            if sys.platform == "win32":
+            if sys.platform == "win32" and proc_name.lower().endswith(".exe"):
                 subprocess.run(
                     ["taskkill", "/F", "/IM", proc_name],
                     capture_output=True,
+                    timeout=5,
                     creationflags=CREATE_NO_WINDOW,
                 )
             time.sleep(0.2)
+            moved_to_bak = False
             if os.path.exists(target_exe):
                 try:
-                    os.remove(target_exe)
+                    os.rename(target_exe, bak_exe)
+                    moved_to_bak = True
                 except Exception:
-                    pass
+                    os.remove(target_exe)
             os.replace(new_exe_path, target_exe)
             return True
         except Exception:
-            pass
+            if moved_to_bak and os.path.exists(bak_exe) and not os.path.exists(target_exe):
+                try:
+                    os.rename(bak_exe, target_exe)
+                except Exception:
+                    pass
         return False
 
     @staticmethod
@@ -250,10 +335,14 @@ class AutoUpdater:
             if not size:
                 return None
             res = ctypes.create_string_buffer(size)
-            ctypes.windll.version.GetFileVersionInfoW(filepath, None, size, res)
+            if not ctypes.windll.version.GetFileVersionInfoW(filepath, None, size, res):
+                return None
             p = ctypes.c_void_p()
             u_len = ctypes.c_uint()
-            ctypes.windll.version.VerQueryValueW(res, r"\\", ctypes.byref(p), ctypes.byref(u_len))
+            if not ctypes.windll.version.VerQueryValueW(res, "\\", ctypes.byref(p), ctypes.byref(u_len)):
+                return None
+            if not p.value:
+                return None
 
             class VS_FIXEDFILEINFO(ctypes.Structure):
                 _fields_ = [
@@ -280,7 +369,12 @@ class AutoUpdater:
         if not filepath or not os.path.exists(filepath):
             return None
         try:
-            out = subprocess.check_output([filepath, "version"], text=True, creationflags=CREATE_NO_WINDOW)
+            out = subprocess.check_output(
+                [filepath, "version"],
+                text=True,
+                timeout=3,
+                creationflags=CREATE_NO_WINDOW,
+            )
             m = re.search(r"(\d+\.\d+\.\d+)", out.splitlines()[0])
             return m.group(1) if m else out.splitlines()[0][:20]
         except Exception:
@@ -291,7 +385,12 @@ class AutoUpdater:
         if not filepath or not os.path.exists(filepath):
             return None
         try:
-            out = subprocess.check_output([filepath, "version"], text=True, creationflags=CREATE_NO_WINDOW)
+            out = subprocess.check_output(
+                [filepath, "version"],
+                text=True,
+                timeout=3,
+                creationflags=CREATE_NO_WINDOW,
+            )
             m = re.search(r"(\d+\.\d+\.\d+)", out.splitlines()[0])
             return m.group(1) if m else out.splitlines()[0][:20]
         except Exception:
@@ -302,7 +401,12 @@ class AutoUpdater:
         if not filepath or not os.path.exists(filepath):
             return "Not bundled"
         try:
-            out = subprocess.check_output([filepath, "--version"], text=True, timeout=3, creationflags=CREATE_NO_WINDOW)
+            out = subprocess.check_output(
+                [filepath, "--version"],
+                text=True,
+                timeout=3,
+                creationflags=CREATE_NO_WINDOW,
+            )
             first = out.splitlines()[0].strip() if out else ""
             m = re.search(r"(\d+\.\d+\.\d+)", first)
             return m.group(1) if m else (first[:20] or "Ready")
@@ -325,7 +429,6 @@ class AutoUpdater:
 
     def get_installed_component_versions(self):
         """Returns actual on-disk versions of all PattN engine components."""
-        patten_dir = self.get_patten_dir()
         bin_dir = self.get_bin_dir()
 
         xray_path = os.path.join(bin_dir, "xray", "xray.exe")
@@ -383,8 +486,10 @@ class AutoUpdater:
         return None
 
     def _copy_tree_replace(self, src_dir: str, dst_dir: str):
-        """Recursively copies extracted PattN files into patten/, safely replacing locked binaries."""
+        """Recursively copies extracted PattN files into patten/, returning (ok, failed_files)."""
         os.makedirs(dst_dir, exist_ok=True)
+        self._stop_engine_processes()
+        failed = []
         for root, _, files in os.walk(src_dir):
             rel = os.path.relpath(root, src_dir)
             target_root = dst_dir if rel == "." else os.path.join(dst_dir, rel)
@@ -394,21 +499,33 @@ class AutoUpdater:
                 dst_file = os.path.join(target_root, fname)
                 ext = os.path.splitext(fname)[1].lower()
                 if ext in (".exe", ".dll"):
-                    self._safe_replace_binary(dst_file, src_file, proc_name=fname)
+                    if not self._safe_replace_binary(dst_file, src_file, proc_name=fname):
+                        failed.append(os.path.join(rel, fname) if rel != "." else fname)
                 else:
-                    shutil.copy2(src_file, dst_file)
+                    try:
+                        shutil.copy2(src_file, dst_file)
+                    except Exception:
+                        failed.append(os.path.join(rel, fname) if rel != "." else fname)
+        return len(failed) == 0, failed
 
     def sync_fork_upstream(self, log_cb=None, download_if_newer=True):
         """Checks patterniha/PattN releases and updates the bundled PattN engine."""
         patten_dir = self.get_patten_dir()
         target_exe = os.path.join(patten_dir, "PattN.exe")
         current_ver = self.get_installed_patten_tag()
+        zip_target = os.path.join(patten_dir, "patten_update.zip")
+        extract_temp = os.path.join(patten_dir, "patten_temp")
 
         try:
             if log_cb:
                 log_cb("Checking upstream PattN release...")
             data = SmartDownloader.get_json_with_mirrors(PATTEN_UPSTREAM_REPO, timeout=12)
-            tag = data.get("tag_name", current_ver) if data else current_ver
+            if not data:
+                self.last_sync_status = "PattN check failed"
+                self.last_sync_time = time.strftime("%Y-%m-%d %H:%M:%S")
+                return False, "⚠️ PattN update check: Could not reach GitHub Releases."
+
+            tag = data.get("tag_name", current_ver)
 
             if not download_if_newer:
                 self.last_sync_status = f"PattN verified ({tag})"
@@ -420,28 +537,24 @@ class AutoUpdater:
                 self.last_sync_time = time.strftime("%Y-%m-%d %H:%M:%S")
                 return True, f"✅ {tr('patten_up_to_date', tag=tag)}"
 
-            asset = None
-            if data:
-                asset = next(
-                    (
-                        a for a in data.get("assets", [])
-                        if "windows-64.zip" in a.get("name", "").lower()
-                        and "desktop" not in a.get("name", "").lower()
-                        and "arm" not in a.get("name", "").lower()
-                        and "aot" not in a.get("name", "").lower()
-                        and not a.get("name", "").lower().endswith(".sig")
-                    ),
-                    None,
-                )
+            asset = next(
+                (
+                    a for a in data.get("assets", [])
+                    if a.get("name", "").lower().endswith("windows-64.zip")
+                    and "desktop" not in a.get("name", "").lower()
+                    and "arm" not in a.get("name", "").lower()
+                    and "aot" not in a.get("name", "").lower()
+                ),
+                None,
+            )
 
             if not asset:
-                self.last_sync_status = f"Up to date with PattN ({current_ver})"
+                self.last_sync_status = f"PattN asset missing ({tag})"
                 self.last_sync_time = time.strftime("%Y-%m-%d %H:%M:%S")
-                if os.path.exists(target_exe):
-                    return True, f"✅ {tr('patten_up_to_date', tag=current_ver)}"
-                return False, "⚠️ PattN update: Release asset not found"
+                return False, f"⚠️ PattN update: Release asset not found for {tag}"
 
             download_url = asset.get("browser_download_url")
+            expected_size = asset.get("size") or None
             candidate_urls = [
                 download_url,
                 f"https://gh-proxy.com/{download_url}",
@@ -450,7 +563,6 @@ class AutoUpdater:
 
             if log_cb:
                 log_cb(f"Downloading PattN {tag}...")
-            zip_target = os.path.join(patten_dir, "patten_update.zip")
 
             def dl_progress(pct):
                 if log_cb:
@@ -462,22 +574,16 @@ class AutoUpdater:
                 min_bytes=50_000_000,
                 timeout=240,
                 progress_cb=dl_progress,
+                expected_size=expected_size,
             )
 
             if log_cb:
                 log_cb("Extracting PattN engine files...")
-            extract_temp = os.path.join(patten_dir, "patten_temp")
             if os.path.exists(extract_temp):
                 shutil.rmtree(extract_temp, ignore_errors=True)
             os.makedirs(extract_temp, exist_ok=True)
 
-            with zipfile.ZipFile(zip_target, "r") as z:
-                z.extractall(extract_temp)
-
-            try:
-                os.remove(zip_target)
-            except Exception:
-                pass
+            _safe_extract_zip(zip_target, extract_temp)
 
             extracted_root = None
             for root, _, files in os.walk(extract_temp):
@@ -485,31 +591,39 @@ class AutoUpdater:
                     extracted_root = root
                     break
 
-            if extracted_root:
-                self._copy_tree_replace(extracted_root, patten_dir)
-                # Ensure wintun.dll is also placed next to sing-box.exe
-                xray_wintun = os.path.join(patten_dir, "bin", "xray", "wintun.dll")
-                sb_dir = os.path.join(patten_dir, "bin", "sing_box")
-                if os.path.exists(xray_wintun) and os.path.isdir(sb_dir):
-                    try:
-                        shutil.copy2(xray_wintun, os.path.join(sb_dir, "wintun.dll"))
-                    except Exception:
-                        pass
-                shutil.rmtree(extract_temp, ignore_errors=True)
-                self._save_patten_tag(tag)
-                self.last_sync_status = f"Updated to PattN ({tag})"
-                self.last_sync_time = time.strftime("%Y-%m-%d %H:%M:%S")
-                return True, f"✅ {tr('patten_updated', tag=tag)}"
+            if not extracted_root:
+                return False, "⚠️ PattN update: PattN.exe not found in archive"
 
-            shutil.rmtree(extract_temp, ignore_errors=True)
-            return True, f"✅ {tr('patten_up_to_date', tag=current_ver)}"
+            ok, failed = self._copy_tree_replace(extracted_root, patten_dir)
+            if not ok:
+                return False, f"⚠️ PattN update incomplete (locked/failed: {', '.join(failed[:5])})"
+
+            # Ensure wintun.dll is also placed next to sing-box.exe
+            xray_wintun = os.path.join(patten_dir, "bin", "xray", "wintun.dll")
+            sb_dir = os.path.join(patten_dir, "bin", "sing_box")
+            if os.path.exists(xray_wintun) and os.path.isdir(sb_dir):
+                try:
+                    shutil.copy2(xray_wintun, os.path.join(sb_dir, "wintun.dll"))
+                except Exception:
+                    pass
+
+            self._save_patten_tag(tag)
+            self.last_sync_status = f"Updated to PattN ({tag})"
+            self.last_sync_time = time.strftime("%Y-%m-%d %H:%M:%S")
+            return True, f"✅ {tr('patten_updated', tag=tag)}"
 
         except Exception as e:
-            self.last_sync_status = "Up to date"
+            self.last_sync_status = f"PattN update error: {e}"
             self.last_sync_time = time.strftime("%Y-%m-%d %H:%M:%S")
-            if os.path.exists(target_exe):
-                return True, f"✅ {tr('patten_up_to_date', tag=current_ver)}"
             return False, f"⚠️ PattN check: {e}"
+        finally:
+            if os.path.exists(zip_target):
+                try:
+                    os.remove(zip_target)
+                except Exception:
+                    pass
+            if os.path.exists(extract_temp):
+                shutil.rmtree(extract_temp, ignore_errors=True)
 
     def sync_patten_engine(self, log_cb=None, download_if_newer=True):
         """Alias for sync_fork_upstream targeting patterniha/PattN."""
@@ -555,34 +669,36 @@ class AutoUpdater:
         for name, urls in assets.items():
             target = os.path.join(bin_dir, name)
             t_out = 90 if name == "geosite.dat" else 45
+            remote_asset = remote_assets.get(name)
+            expected_size = remote_asset.get("size") if isinstance(remote_asset, dict) else None
 
             if os.path.exists(target) and os.path.getsize(target) > 5_000_000:
                 local_size = os.path.getsize(target)
                 size_mb = local_size / (1024 * 1024)
-                remote_asset = remote_assets.get(name)
-
-                if remote_asset and abs(remote_asset.get("size", 0) - local_size) < 150_000:
-                    results.append(f"✅ {tr('geo_up_to_date', name=name, size=f'{size_mb:.1f}')}")
-                    continue
                 if latest_tag and saved_geo_tag == latest_tag:
                     results.append(f"✅ {tr('geo_up_to_date', name=name, size=f'{size_mb:.1f}')}")
                     continue
-                if (time.time() - os.path.getmtime(target)) < 24 * 3600:
+                if remote_asset and expected_size and expected_size == local_size:
+                    results.append(f"✅ {tr('geo_up_to_date', name=name, size=f'{size_mb:.1f}')}")
+                    continue
+                if not latest_tag and (time.time() - os.path.getmtime(target)) < 24 * 3600:
                     results.append(f"✅ {tr('geo_up_to_date', name=name, size=f'{size_mb:.1f}')}")
                     continue
 
             if log_cb:
                 log_cb(f"Updating {name} via global CDN...")
             try:
-                SmartDownloader.download_with_mirrors(urls, target, min_bytes=200_000, timeout=t_out)
+                SmartDownloader.download_with_mirrors(
+                    urls,
+                    target,
+                    min_bytes=2_000_000,
+                    timeout=t_out,
+                    expected_size=expected_size,
+                )
                 size_mb = os.path.getsize(target) / (1024 * 1024)
                 results.append(f"✅ {tr('geo_updated', name=name, size=f'{size_mb:.1f}')}")
             except Exception as e:
-                if os.path.exists(target) and os.path.getsize(target) > 100_000:
-                    size_mb = os.path.getsize(target) / (1024 * 1024)
-                    results.append(f"✅ {tr('geo_up_to_date', name=name, size=f'{size_mb:.1f}')}")
-                else:
-                    results.append(f"⚠️ {name} update notice: {e}")
+                results.append(f"⚠️ {name} update error: {e}")
 
         return "\n".join(results), latest_tag
 
@@ -594,28 +710,30 @@ class AutoUpdater:
         os.makedirs(xray_dir, exist_ok=True)
         target_exe = os.path.join(xray_dir, "xray.exe")
         current_ver = self.get_xray_version(target_exe)
+        zip_target = os.path.join(xray_dir, "xray_update.zip")
+        new_exe_path = os.path.join(xray_dir, "xray_new.exe")
 
         try:
             data = SmartDownloader.get_json_with_mirrors("XTLS/Xray-core", timeout=10)
-            tag = data.get("tag_name", "latest") if data else "latest"
+            if not data:
+                return "⚠️ Xray core check: Could not reach GitHub Releases."
+            tag = data.get("tag_name", "latest")
 
             if tag != "latest" and current_ver and self.parse_version(current_ver) >= self.parse_version(tag):
                 return f"✅ {tr('xray_up_to_date', tag=tag)}"
 
-            asset = None
-            if data:
-                asset = next(
-                    (
-                        a for a in data.get("assets", [])
-                        if "windows-64" in a.get("name", "").lower()
-                        and "arm" not in a.get("name", "").lower()
-                        and a.get("name", "").endswith(".zip")
-                    ),
-                    None,
-                )
+            asset = next(
+                (
+                    a for a in data.get("assets", [])
+                    if "windows-64" in a.get("name", "").lower()
+                    and "arm" not in a.get("name", "").lower()
+                    and a.get("name", "").lower().endswith(".zip")
+                ),
+                None,
+            )
 
             if not asset:
-                return f"✅ {tr('xray_up_to_date', tag=tag)}"
+                return f"⚠️ Xray core check: Windows-64 asset not found for {tag}"
 
             download_url = asset.get("browser_download_url")
             candidate_urls = [
@@ -626,31 +744,36 @@ class AutoUpdater:
 
             if log_cb:
                 log_cb(f"Downloading Xray-core {tag}...")
-            zip_target = os.path.join(xray_dir, "xray_update.zip")
-            SmartDownloader.download_with_mirrors(candidate_urls, zip_target, min_bytes=5_000_000, timeout=60)
+            SmartDownloader.download_with_mirrors(
+                candidate_urls,
+                zip_target,
+                min_bytes=5_000_000,
+                timeout=60,
+                expected_size=asset.get("size") or None,
+            )
 
-            new_exe_path = os.path.join(xray_dir, "xray_new.exe")
             with zipfile.ZipFile(zip_target, "r") as z:
                 for member in z.namelist():
-                    if member.lower().endswith("xray.exe"):
+                    if os.path.basename(member).lower() == "xray.exe":
                         with z.open(member) as zf, open(new_exe_path, "wb") as out:
                             shutil.copyfileobj(zf, out)
                         break
 
-            try:
-                os.remove(zip_target)
-            except Exception:
-                pass
-
             if os.path.exists(new_exe_path) and os.path.getsize(new_exe_path) > 10_000_000:
-                self._safe_replace_binary(target_exe, new_exe_path, proc_name="xray.exe")
-                return f"✅ {tr('xray_updated', tag=tag)}"
+                if self._safe_replace_binary(target_exe, new_exe_path, proc_name="xray.exe"):
+                    return f"✅ {tr('xray_updated', tag=tag)}"
+                return f"⚠️ Xray core update failed: could not replace {target_exe}"
 
-            return f"✅ {tr('xray_up_to_date', tag=tag)}"
+            return "⚠️ Xray core update failed: xray.exe missing or incomplete in archive"
         except Exception as e:
-            if os.path.exists(target_exe):
-                return f"✅ {tr('xray_up_to_date', tag=current_ver or 'ready')}"
             return f"⚠️ Xray core check: {e}"
+        finally:
+            for p in (zip_target, new_exe_path):
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except Exception:
+                        pass
 
     def update_singbox_core(self, log_cb=None):
         """Checks and downloads latest Sing-box release into patten/bin/sing_box/sing-box.exe."""
@@ -660,28 +783,30 @@ class AutoUpdater:
         os.makedirs(sb_dir, exist_ok=True)
         target_exe = os.path.join(sb_dir, "sing-box.exe")
         current_ver = self.get_singbox_version(target_exe)
+        zip_target = os.path.join(sb_dir, "singbox_update.zip")
+        new_exe_path = os.path.join(sb_dir, "singbox_new.exe")
 
         try:
             data = SmartDownloader.get_json_with_mirrors("SagerNet/sing-box", timeout=10)
-            tag = data.get("tag_name", "latest") if data else "latest"
+            if not data:
+                return "⚠️ Sing-box core check: Could not reach GitHub Releases."
+            tag = data.get("tag_name", "latest")
 
             if tag != "latest" and current_ver and self.parse_version(current_ver) >= self.parse_version(tag):
                 return f"✅ {tr('singbox_up_to_date', tag=tag)}"
 
-            asset = None
-            if data:
-                asset = next(
-                    (
-                        a for a in data.get("assets", [])
-                        if "windows-amd64" in a.get("name", "").lower()
-                        and "legacy" not in a.get("name", "").lower()
-                        and a.get("name", "").endswith(".zip")
-                    ),
-                    None,
-                )
+            asset = next(
+                (
+                    a for a in data.get("assets", [])
+                    if "windows-amd64" in a.get("name", "").lower()
+                    and "legacy" not in a.get("name", "").lower()
+                    and a.get("name", "").lower().endswith(".zip")
+                ),
+                None,
+            )
 
             if not asset:
-                return f"✅ {tr('singbox_up_to_date', tag=tag)}"
+                return f"⚠️ Sing-box core check: Windows-amd64 asset not found for {tag}"
 
             download_url = asset.get("browser_download_url")
             candidate_urls = [
@@ -692,31 +817,36 @@ class AutoUpdater:
 
             if log_cb:
                 log_cb(f"Downloading Sing-box {tag}...")
-            zip_target = os.path.join(sb_dir, "singbox_update.zip")
-            SmartDownloader.download_with_mirrors(candidate_urls, zip_target, min_bytes=5_000_000, timeout=60)
+            SmartDownloader.download_with_mirrors(
+                candidate_urls,
+                zip_target,
+                min_bytes=5_000_000,
+                timeout=60,
+                expected_size=asset.get("size") or None,
+            )
 
-            new_exe_path = os.path.join(sb_dir, "singbox_new.exe")
             with zipfile.ZipFile(zip_target, "r") as z:
                 for member in z.namelist():
-                    if member.lower().endswith("sing-box.exe"):
+                    if os.path.basename(member).lower() == "sing-box.exe":
                         with z.open(member) as zf, open(new_exe_path, "wb") as out:
                             shutil.copyfileobj(zf, out)
                         break
 
-            try:
-                os.remove(zip_target)
-            except Exception:
-                pass
-
             if os.path.exists(new_exe_path) and os.path.getsize(new_exe_path) > 10_000_000:
-                self._safe_replace_binary(target_exe, new_exe_path, proc_name="sing-box.exe")
-                return f"✅ {tr('singbox_updated', tag=tag)}"
+                if self._safe_replace_binary(target_exe, new_exe_path, proc_name="sing-box.exe"):
+                    return f"✅ {tr('singbox_updated', tag=tag)}"
+                return f"⚠️ Sing-box core update failed: could not replace {target_exe}"
 
-            return f"✅ {tr('singbox_up_to_date', tag=tag)}"
+            return "⚠️ Sing-box core update failed: sing-box.exe missing or incomplete in archive"
         except Exception as e:
-            if os.path.exists(target_exe):
-                return f"✅ {tr('singbox_up_to_date', tag=current_ver or 'ready')}"
             return f"⚠️ Sing-box core check: {e}"
+        finally:
+            for p in (zip_target, new_exe_path):
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except Exception:
+                        pass
 
     def update_all_components(self, log_cb=None):
         """Unified update for Geo assets, Xray core, Sing-box core, and PattN engine."""
@@ -747,29 +877,65 @@ class AutoUpdater:
         return True, final_report
 
     def parse_version(self, ver_str: str):
-        """Parses version strings like 'v2.9.0' or '8.0.6-P51' into comparable numeric tuples."""
-        numbers = re.findall(r"\d+", ver_str or "")
-        return tuple(int(n) for n in numbers) if numbers else (0, 0, 0)
+        """Parses version strings like 'v3.0.1', 'v3.0.1-beta.1', or '8.0.6-P51' into comparable tuples.
+
+        Prerelease tags (alpha, beta, rc, pre, dev) rank below final releases.
+        PattN patch suffixes (-P51) rank above the base release.
+        """
+        raw = str(ver_str or "").strip().lstrip("vV")
+        if not raw:
+            return (0, 0, 0, 0, 0, 0, 0)
+
+        patten_match = re.match(r"^(\d+(?:\.\d+)*)-P(\d+)(?:-(alpha|beta|rc|pre|dev)[\.\-]?(\d*))?$", raw, re.IGNORECASE)
+        if patten_match:
+            base = [int(x) for x in patten_match.group(1).split(".")]
+            while len(base) < 3:
+                base.append(0)
+            p_num = int(patten_match.group(2))
+            pre_tag = (patten_match.group(3) or "").lower()
+            pre_num = int(patten_match.group(4) or 0) if pre_tag else 0
+            is_final = 0 if pre_tag else 1
+            return (base[0], base[1], base[2], p_num, is_final, pre_num, 0)
+
+        std_match = re.match(r"^(\d+(?:\.\d+)*)(?:-(alpha|beta|rc|pre|dev)[\.\-]?(\d*))?", raw, re.IGNORECASE)
+        if std_match:
+            base = [int(x) for x in std_match.group(1).split(".")]
+            while len(base) < 3:
+                base.append(0)
+            pre_tag = (std_match.group(2) or "").lower()
+            pre_num = int(std_match.group(3) or 0) if pre_tag else 0
+            pre_rank = {"dev": 1, "alpha": 2, "beta": 3, "pre": 4, "rc": 5}.get(pre_tag, 0)
+            is_final = 0 if pre_tag else 1
+            return (base[0], base[1], base[2], 0, is_final, pre_rank, pre_num)
+
+        numbers = [int(n) for n in re.findall(r"\d+", raw)]
+        while len(numbers) < 3:
+            numbers.append(0)
+        return (numbers[0], numbers[1], numbers[2], 0, 1, 0, 0)
 
     def check_app_self_update(self):
         try:
-            data = SmartDownloader.get_json_with_mirrors(ANITA_RELEASE_REPO, timeout=10)
+            data = SmartDownloader.get_json_with_mirrors(ANITA_RELEASE_REPO, timeout=10, official_only=True)
             if not data:
                 return {"update_available": False, "error": "Could not reach GitHub Releases."}
+            if data.get("draft") or data.get("prerelease"):
+                return {"update_available": False, "latest_version": CURRENT_VERSION, "current_version": CURRENT_VERSION}
 
-            tag_name = data.get("tag_name", "")
+            tag_name = str(data.get("tag_name") or "").strip()
             remote_ver = self.parse_version(tag_name)
             current_ver = self.parse_version(CURRENT_VERSION)
 
             assets = data.get("assets", [])
             setup_asset = next(
-                (a for a in assets if "setup" in a.get("name", "").lower() and a.get("name", "").endswith(".exe")),
+                (
+                    a for a in assets
+                    if str(a.get("name") or "").lower().startswith("anitavpn_setup_")
+                    and str(a.get("name") or "").lower().endswith(".exe")
+                ),
                 None,
             )
-            if not setup_asset:
-                setup_asset = next((a for a in assets if a.get("name", "").endswith(".exe")), None)
 
-            download_url = setup_asset.get("browser_download_url") if setup_asset else ""
+            download_url = setup_asset.get("browser_download_url", "") if setup_asset else ""
             size = setup_asset.get("size", 0) if setup_asset else 0
 
             return {
@@ -784,38 +950,39 @@ class AutoUpdater:
         except Exception as e:
             return {"update_available": False, "error": str(e)}
 
-    def download_app_update(self, setup_url, progress_cb=None):
+    def download_app_update(self, setup_url, progress_cb=None, expected_size=None, expected_sha256=None):
         if not setup_url:
             raise ValueError("No download URL provided for update.")
+        if not str(setup_url).lower().startswith("https://github.com/"):
+            raise ValueError("Self-update URL must be an official HTTPS GitHub release URL.")
 
-        temp_dir = tempfile.gettempdir()
-        installer_path = os.path.join(temp_dir, "AnitaVPN_Update_Setup.exe")
-        candidate_urls = [
-            setup_url,
-            f"https://gh-proxy.com/{setup_url}",
-            f"https://ghfast.top/{setup_url}",
-        ]
+        update_dir = tempfile.mkdtemp(prefix="anitavpn_update_")
+        installer_path = os.path.join(update_dir, "AnitaVPN_Update_Setup.exe")
 
+        # Download elevated self-update installer strictly from official GitHub URL (no third-party mirrors).
         SmartDownloader.download_with_mirrors(
-            candidate_urls,
+            [setup_url],
             installer_path,
             min_bytes=10_000_000,
             timeout=600,
             progress_cb=progress_cb,
+            expected_size=expected_size,
+            expected_sha256=expected_sha256,
         )
         return installer_path
 
     def launch_update_installer(self, installer_path=None):
-        if not installer_path:
-            installer_path = os.path.join(tempfile.gettempdir(), "AnitaVPN_Update_Setup.exe")
+        if not installer_path or not os.path.isfile(installer_path):
+            raise FileNotFoundError("Downloaded update installer not found.")
 
-        temp_dir = tempfile.gettempdir()
-        updater_bat = os.path.join(temp_dir, "anita_updater.bat")
+        tmp_dir = os.path.dirname(os.path.abspath(installer_path))
+        updater_bat = os.path.join(tmp_dir, "anita_updater.bat")
         current_exe = sys.executable if getattr(sys, "frozen", False) else r"C:\Program Files\AnitaVPN\AnitaVPN.exe"
+        install_dir = os.path.dirname(os.path.abspath(current_exe))
 
-        with open(updater_bat, "w", encoding="utf-8") as f:
-            f.write(
-                f"""@echo off
+        # Pass paths via environment variables to avoid cmd.exe batch injection/quoting bugs.
+        script_body = """@echo off
+chcp 65001 >nul
 title Anita VPN Auto-Updater
 cls
 echo ================================================================
@@ -823,35 +990,54 @@ echo                      ANITA VPN AUTO-UPDATER
 echo ================================================================
 echo  Applying update to Anita VPN...
 echo  Please wait a few moments, the application will restart automatically.
-echo.
-echo  در حال نصب نسخه جدید آنیتا وی‌پی‌ان...
-echo  لطفاً شکیبا باشید، برنامه به صورت خودکار دوباره باز خواهد شد.
 echo ================================================================
 ping 127.0.0.1 -n 3 >nul
-taskkill /F /IM AnitaVPN.exe >nul 2>&1
+for %%P in (AnitaVPN.exe xray.exe sing-box.exe PattN.exe aether.exe mihomo.exe) do (
+    taskkill /F /IM %%P >nul 2>&1
+)
+reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" /v ProxyEnable /t REG_DWORD /d 0 /f >nul 2>&1
 ping 127.0.0.1 -n 2 >nul
-"{installer_path}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+if defined ANITA_INSTALL_DIR (
+    "%ANITA_INSTALLER_PATH%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="%ANITA_INSTALL_DIR%"
+) else (
+    "%ANITA_INSTALLER_PATH%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+)
+set "UPD_ERR=%ERRORLEVEL%"
 ping 127.0.0.1 -n 2 >nul
+if not "%UPD_ERR%"=="0" (
+    echo Update installer exited with error code %UPD_ERR%.
+)
 tasklist | findstr /i "AnitaVPN.exe" >nul
 if errorlevel 1 (
-    if exist "{current_exe}" (
-        start "" "{current_exe}"
-    ) else (
+    if exist "%ANITA_CURRENT_EXE%" (
+        start "" "%ANITA_CURRENT_EXE%"
+    ) else if exist "C:\\Program Files\\AnitaVPN\\AnitaVPN.exe" (
         start "" "C:\\Program Files\\AnitaVPN\\AnitaVPN.exe"
     )
 )
-del "%~f0"
+if defined ANITA_TMP_DIR (
+    start "" /min cmd /c "ping 127.0.0.1 -n 4 >nul & rmdir /s /q "%ANITA_TMP_DIR%""
+)
 """
-            )
+        with open(updater_bat, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(script_body)
 
-        try:
-            os.startfile(updater_bat)
-        except Exception:
-            subprocess.Popen(["cmd.exe", "/c", updater_bat], creationflags=CREATE_NO_WINDOW)
+        env = os.environ.copy()
+        env["ANITA_INSTALLER_PATH"] = os.path.abspath(installer_path)
+        env["ANITA_CURRENT_EXE"] = os.path.abspath(current_exe)
+        env["ANITA_INSTALL_DIR"] = install_dir if getattr(sys, "frozen", False) else ""
+        env["ANITA_TMP_DIR"] = tmp_dir
+
+        subprocess.Popen(["cmd.exe", "/c", updater_bat], env=env, creationflags=CREATE_NO_WINDOW)
         return True
 
-    def download_and_install_update(self, setup_url, progress_cb=None):
-        installer_path = self.download_app_update(setup_url, progress_cb=progress_cb)
+    def download_and_install_update(self, setup_url, progress_cb=None, expected_size=None, expected_sha256=None):
+        installer_path = self.download_app_update(
+            setup_url,
+            progress_cb=progress_cb,
+            expected_size=expected_size,
+            expected_sha256=expected_sha256,
+        )
         return self.launch_update_installer(installer_path)
 
     def check_app_updates(self):
@@ -862,7 +1048,8 @@ del "%~f0"
 
     def start_background_sync(self, interval_hours=6):
         def run_loop():
-            time.sleep(20)
+            if self._stop_event.wait(20):
+                return
             while not self._stop_event.is_set():
                 try:
                     self.update_all_components(log_cb=self.on_status)

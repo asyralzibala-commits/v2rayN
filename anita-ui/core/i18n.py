@@ -218,7 +218,7 @@ TRANSLATIONS = {
         "mode_card_badge": "تمام برنامه‌ها تونل شدند 🟢",
         "mode_card_badge_proxy": "مرورگر / پروکسی سیستم 🟡",
         "sub_source_title": "منبع اشتراک",
-        "all_subs_option": "🌐 اشتراک‌ها همه",
+        "all_subs_option": "🌐 همه اشتراک‌ها",
         "all_subs_count": "{count} اشتراک • {total} سرور فعال",
         "sub_servers_count": "{count} سرور در این اشتراک",
         "active_node_title": "سرور فعال",
@@ -235,7 +235,7 @@ TRANSLATIONS = {
         "tab_subs": "📥 اشتراک‌ها",
         "tab_routing": "🛡️ روتینگ و ترافیک",
         "tab_components": "🔄 هسته‌ها و آپدیت",
-        "tab_tools": "🚀 حرفه‌ای ابزارهای",
+        "tab_tools": "🚀 ابزارهای حرفه‌ای",
         
         # Tab 1: Servers
         "search_placeholder": "🔍 جستجوی سرورها...",

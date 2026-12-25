@@ -1,11 +1,12 @@
+import ast
 import base64
 import json
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from core import i18n, paths, shapes, subscription, updater, vpn
+from core import i18n, paths, ping, shapes, subscription, updater, vpn
 
 
 class TestSubscriptionParser(unittest.TestCase):
@@ -23,6 +24,28 @@ class TestSubscriptionParser(unittest.TestCase):
         self.assertEqual(srv["tls"]["reality"]["public_key"], "PUBKEY")
         self.assertEqual(srv["tls"]["reality"]["short_id"], "abcd")
         self.assertEqual(srv["tls"]["reality"]["spider_x"], "/")
+
+    def test_query_preserves_plus_and_single_unquote(self):
+        uri = (
+            "vless://uid@1.2.3.4:443?security=reality&pbk=abc+def/ghi=&sid=01&sni=s.com"
+            "&type=ws&path=%2Fws%252Ftest&insecure=1#Plus"
+        )
+        srv = subscription.parse_vless(uri)
+        self.assertEqual(srv["tls"]["reality"]["public_key"], "abc+def/ghi=")
+        self.assertEqual(srv["transport"]["path"], "/ws%2Ftest")
+        self.assertTrue(srv["tls"]["insecure"])
+
+        hy2 = subscription.parse_hysteria2(
+            "hy2://p@ss@hy.example.com:20000-30000?sni=hy.example.com&obfs=salamander"
+            "&obfs-password=a+b%2520c&allowInsecure=1&pinSHA256=DE:AD:BE:EF#HY2"
+        )
+        self.assertEqual(hy2["password"], "p@ss")
+        self.assertEqual(hy2["server"], "hy.example.com")
+        self.assertEqual(hy2["server_port"], 20000)
+        self.assertEqual(hy2["server_ports"], ["20000:30000"])
+        self.assertEqual(hy2["obfs"]["password"], "a+b%20c")
+        self.assertTrue(hy2["tls"]["insecure"])
+        self.assertEqual(hy2["tls"]["pin_sha256"], "DE:AD:BE:EF")
 
     def test_vless_ws_tls_no_forced_flow_and_patten_ciphersuites(self):
         uri = (
@@ -59,9 +82,9 @@ class TestSubscriptionParser(unittest.TestCase):
         self.assertEqual(xh["transport"]["type"], "xhttp")
         self.assertEqual(xh["transport"]["mode"], "packet-up")
 
-    def test_vmess_ws_tls(self):
+    def test_vmess_ws_tls_and_trailing_slash(self):
         payload = {
-            "add": "vm.example.com",
+            "add": "[2001:db8::1]",
             "port": 443,
             "id": "22222222-2222-2222-2222-222222222222",
             "aid": 0,
@@ -74,42 +97,71 @@ class TestSubscriptionParser(unittest.TestCase):
             "ps": "VMess-WS",
         }
         b64 = base64.b64encode(json.dumps(payload).encode()).decode()
-        srv = subscription.parse_vmess(f"vmess://{b64}")
+        srv = subscription.parse_vmess(f"vmess://{b64}/")
         self.assertEqual(srv["type"], "vmess")
+        self.assertEqual(srv["server"], "2001:db8::1")
         self.assertEqual(srv["security"], "chacha20-poly1305")
         self.assertEqual(srv["transport"]["type"], "ws")
         self.assertTrue(srv["tls"]["enabled"])
 
     def test_trojan_ws_and_ss_hy2_tuic(self):
         tr = subscription.parse_trojan(
-            "trojan://secret@tr.example.com:443?type=ws&path=%2Ft&host=tr.example.com#TR"
+            "trojan://p@ssword@tr.example.com:443?type=ws&path=%2Ft&host=tr.example.com#TR"
         )
         self.assertEqual(tr["type"], "trojan")
+        self.assertEqual(tr["password"], "p@ssword")
+        self.assertEqual(tr["server"], "tr.example.com")
         self.assertEqual(tr["transport"]["type"], "ws")
 
-        ss = subscription.parse_ss(
-            "ss://" + base64.b64encode(b"aes-128-gcm:pass").decode() + "@1.2.3.4:8388#SS"
-        )
+        ss_b64 = base64.b64encode(b"aes-128-gcm:pass").decode().replace("=", "%3D")
+        ss = subscription.parse_ss(f"ss://{ss_b64}@1.2.3.4:8388?plugin=obfs-local#SS")
         self.assertEqual(ss["type"], "shadowsocks")
         self.assertEqual(ss["method"], "aes-128-gcm")
+        self.assertEqual(ss["password"], "pass")
+        self.assertEqual(ss["plugin"], "obfs-local")
+
+        ss2022 = subscription.parse_ss("ss://2022-blake3-aes-128-gcm:k1%3Ak2@1.2.3.4:8388#SS22")
+        self.assertEqual(ss2022["password"], "k1:k2")
 
         hy2 = subscription.parse_hysteria2(
-            "hy2://mypw@hy.example.com:8443?sni=hy.example.com&obfs=salamander&obfs-password=opw#HY2"
+            "hy2://mypw@hy.example.com:8443?sni=hy.example.com&obfs=salamander&obfs-password=opw"
+            "&mport=20000-30000,40000-50000#HY2"
         )
         self.assertEqual(hy2["type"], "hysteria2")
         self.assertEqual(hy2["obfs"]["type"], "salamander")
         self.assertEqual(hy2["obfs"]["password"], "opw")
+        self.assertEqual(hy2["server_ports"], ["20000:30000", "40000:50000"])
 
         tuic = subscription.parse_tuic(
-            "tuic://uuid123:pw123@tuic.example.com:443?sni=tuic.example.com&alpn=h3#TUIC"
+            "tuic://uuid123:pw123@tuic.example.com:443?sni=tuic.example.com&alpn=h3&allowInsecure=1#TUIC"
         )
         self.assertEqual(tuic["type"], "tuic")
         self.assertEqual(tuic["uuid"], "uuid123")
         self.assertEqual(tuic["tls"]["alpn"], ["h3"])
+        self.assertTrue(tuic["tls"]["insecure"])
 
-    def test_clash_yaml_and_singbox_json(self):
+    def test_bom_and_base64_singbox_json(self):
+        bom_uri = "\ufeffvless://uid@1.2.3.4:443?security=tls&sni=a.com#BOM"
+        nodes = subscription.parse_raw_text(bom_uri)
+        self.assertEqual(len(nodes), 1)
+        self.assertEqual(nodes[0]["tag"], "BOM")
+
+        sb_json = json.dumps({
+            "outbounds": [{"type": "hysteria2", "tag": "H1", "server": "h.com", "server_port": 443}]
+        })
+        self.assertEqual(len(subscription.parse_raw_text("\ufeff" + sb_json)), 1)
+        sb_b64 = base64.b64encode(sb_json.encode()).decode()
+        self.assertEqual(len(subscription.parse_raw_text(sb_b64)), 1)
+
+    def test_clash_yaml_and_error_isolation(self):
+        if subscription.yaml is None:
+            self.skipTest("PyYAML not installed in headless environment")
         yaml_text = """
 proxies:
+  - name: Bad-Node
+    type: vless
+    server: 1.2.3.4
+    port: null
   - name: Clash-VLESS
     type: vless
     server: 1.2.3.4
@@ -117,6 +169,10 @@ proxies:
     uuid: u-1
     tls: true
     network: ws
+    alpn: h2
+    reality-opts:
+      public-key: PK
+      short-id: 12345678
     ws-opts:
       path: /c
       headers:
@@ -125,20 +181,40 @@ proxies:
         nodes = subscription.parse_raw_text(yaml_text)
         self.assertEqual(len(nodes), 1)
         self.assertEqual(nodes[0]["transport"]["type"], "ws")
+        self.assertEqual(nodes[0]["tls"]["alpn"], ["h2"])
+        self.assertEqual(nodes[0]["tls"]["reality"]["short_id"], "12345678")
 
-        sb_json = json.dumps({
-            "outbounds": [{"type": "hysteria2", "tag": "H1", "server": "h.com", "server_port": 443}]
-        })
-        nodes2 = subscription.parse_raw_text(sb_json)
-        self.assertEqual(len(nodes2), 1)
-        self.assertEqual(nodes2[0]["type"], "hysteria2")
+    def test_atomic_save_and_corrupt_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_file = os.path.join(tmp, "servers.json")
+            with patch.object(subscription, "DATA_FILE", data_file):
+                subscription.save_servers(
+                    "https://example.com/sub",
+                    [],
+                    subscriptions=[{
+                        "id": "sub_1",
+                        "name": "Test",
+                        "url": "https://example.com/sub",
+                        "servers": [{"type": "vless", "tag": "N1", "server": "1.2.3.4", "server_port": 443}],
+                        "enabled": True,
+                    }],
+                )
+                loaded = subscription.load_servers()
+                self.assertEqual(len(loaded["subscriptions"]), 1)
+
+                with open(data_file, "w", encoding="utf-8") as f:
+                    f.write("{corrupt json")
+                recovered = subscription.load_servers()
+                self.assertEqual(recovered["subscriptions"], [])
+                backups = [n for n in os.listdir(tmp) if n.startswith("servers.json.corrupt.")]
+                self.assertEqual(len(backups), 1)
 
 
 class TestVPNConfigGeneration(unittest.TestCase):
     def setUp(self):
-        self.mgr = vpn.VPNManager()
+        self.mgr = vpn.VPNManager(register_atexit=False)
 
-    def test_xray_ws_omits_flow_and_keeps_ciphersuites(self):
+    def test_xray_ws_omits_flow_and_allowinsecure_keeps_ciphersuites(self):
         srv = subscription.parse_vless(
             "vless://uid@cdn.example.com:443?type=ws&security=tls&sni=cdn.example.com"
             "&path=%2Fws&host=cdn.example.com&cipherSuites=TLS_AES_128_GCM_SHA256"
@@ -149,9 +225,35 @@ class TestVPNConfigGeneration(unittest.TestCase):
         self.assertNotIn("flow", user)
         self.assertEqual(out["streamSettings"]["network"], "ws")
         self.assertEqual(out["streamSettings"]["wsSettings"]["path"], "/ws")
+        self.assertEqual(out["streamSettings"]["wsSettings"]["host"], "cdn.example.com")
+        self.assertNotIn("allowInsecure", out["streamSettings"]["tlsSettings"])
         self.assertEqual(out["streamSettings"]["tlsSettings"]["cipherSuites"], "TLS_AES_128_GCM_SHA256")
         self.assertEqual(out["streamSettings"]["sockopt"]["dialerProxy"], "fragment")
         self.assertTrue(any(o.get("tag") == "fragment" for o in cfg["outbounds"]))
+
+    def test_xray_omits_flow_when_security_none_or_tcp_http(self):
+        srv_plain = {
+            "type": "vless",
+            "server": "1.2.3.4",
+            "server_port": 80,
+            "uuid": "uid",
+            "flow": "xtls-rprx-vision",
+            "transport": {"type": "tcp"},
+        }
+        cfg_plain = self.mgr.generate_xray_config(srv_plain)
+        self.assertNotIn("flow", cfg_plain["outbounds"][0]["settings"]["vnext"][0]["users"][0])
+
+        srv_http = {
+            "type": "vless",
+            "server": "1.2.3.4",
+            "server_port": 443,
+            "uuid": "uid",
+            "flow": "xtls-rprx-vision",
+            "transport": {"type": "tcp", "header_type": "http", "path": "/"},
+            "tls": {"enabled": True, "server_name": "a.com"},
+        }
+        cfg_http = self.mgr.generate_xray_config(srv_http)
+        self.assertNotIn("flow", cfg_http["outbounds"][0]["settings"]["vnext"][0]["users"][0])
 
     def test_xray_transports_grpc_httpupgrade_xhttp(self):
         for net, key in (("grpc", "grpcSettings"), ("httpupgrade", "httpupgradeSettings"), ("xhttp", "xhttpSettings")):
@@ -178,50 +280,147 @@ class TestVPNConfigGeneration(unittest.TestCase):
         self.assertEqual(out["streamSettings"]["security"], "reality")
         self.assertEqual(out["streamSettings"]["realitySettings"]["publicKey"], "K")
 
-    def test_singbox_proxy_config_for_hysteria2_and_tuic(self):
-        hy2 = subscription.parse_hysteria2("hy2://pw@hy.example.com:443?sni=hy.example.com")
+    def test_singbox_proxy_config_for_hysteria2_and_tuic_and_metadata_strip(self):
+        hy2 = subscription.parse_hysteria2(
+            "hy2://pw@hy.example.com:443?sni=hy.example.com&mport=20000-30000,40000-50000&pinSHA256=ABC"
+        )
         cfg = self.mgr.generate_singbox_proxy_config(hy2, routing_mode="bypass_iran")
-        self.assertEqual(cfg["outbounds"][0]["type"], "hysteria2")
+        out = cfg["outbounds"][0]
+        self.assertEqual(out["type"], "hysteria2")
+        self.assertEqual(out["server_ports"], ["20000:30000", "40000:50000"])
+        self.assertNotIn("server_port", out)
+        self.assertEqual(out["tls"]["certificate_public_key_sha256"], ["ABC"])
         self.assertEqual(cfg["route"]["default_domain_resolver"], "dns-local")
         dns_local = next(s for s in cfg["dns"]["servers"] if s["tag"] == "dns-local")
         self.assertNotIn("detour", dns_local)
+        self.assertTrue(any(r.get("server") == "dns-local" for r in cfg["dns"].get("rules", [])))
 
         tuic = subscription.parse_tuic("tuic://u:p@t.example.com:443?sni=t.example.com")
         cfg2 = self.mgr.generate_singbox_proxy_config(tuic)
         self.assertEqual(cfg2["outbounds"][0]["type"], "tuic")
 
-    def test_singbox_tun_config_modern_dns_schema(self):
-        cfg = self.mgr.generate_singbox_tun_config(server_ip="1.2.3.4")
+        custom = {
+            "type": "custom_proto",
+            "server": "1.2.3.4",
+            "sub_id": "s1",
+            "sub_name": "Sub",
+            "full_display_tag": "[Sub] X",
+            "raw_uri": "custom://...",
+        }
+        cfg3 = self.mgr.generate_singbox_proxy_config(custom)
+        for bad_key in ("sub_id", "sub_name", "full_display_tag", "raw_uri"):
+            self.assertNotIn(bad_key, cfg3["outbounds"][0])
+
+        with self.assertRaises(ValueError):
+            self.mgr.generate_singbox_proxy_config({"type": "wireguard", "server": "1.2.3.4"})
+
+    def test_singbox_tun_config_sniff_order_and_ipv6_bypass(self):
+        cfg = self.mgr.generate_singbox_tun_config(server_ip=["1.2.3.4", "2001:db8::1", "..."], routing_mode="bypass_iran")
+        rules = cfg["route"]["rules"]
+        self.assertEqual(rules[0], {"action": "sniff"})
+        self.assertEqual(rules[1], {"protocol": "dns", "action": "hijack-dns"})
+
         dns_local = next(s for s in cfg["dns"]["servers"] if s["tag"] == "dns-local")
         self.assertNotIn("detour", dns_local)
         self.assertEqual(cfg["route"]["default_domain_resolver"], "dns-local")
-        proc_rule = next(r for r in cfg["route"]["rules"] if "process_name" in r)
+        self.assertTrue(any(r.get("server") == "dns-local" for r in cfg["dns"].get("rules", [])))
+
+        proc_rule = next(r for r in rules if "process_name" in r)
         self.assertIn("PattN.exe", proc_rule["process_name"])
         self.assertIn("aether.exe", proc_rule["process_name"])
-        ip_rule = next(r for r in cfg["route"]["rules"] if "ip_cidr" in r)
-        self.assertEqual(ip_rule["ip_cidr"], ["1.2.3.4/32"])
+        self.assertNotIn("python.exe", proc_rule["process_name"])
+
+        ip_rule = next(r for r in rules if "ip_cidr" in r)
+        self.assertEqual(ip_rule["ip_cidr"], ["1.2.3.4/32", "2001:db8::1/128"])
+
+
+class TestPingHelpers(unittest.TestCase):
+    def test_empty_host_and_unique_keys_and_udp_skip(self):
+        self.assertEqual(ping.tcp_ping("", 443), -1)
+        self.assertEqual(ping.tcp_ping("   ", 443), -1)
+
+        s1 = {"sub_id": "a", "tag": "Same", "type": "hysteria2", "server": "1.2.3.4", "server_port": 443}
+        s2 = {"sub_id": "b", "tag": "Same", "type": "tuic", "server": "5.6.7.8", "server_port": 443}
+        self.assertNotEqual(ping.get_server_key(s1), ping.get_server_key(s2))
+        results = ping.ping_servers([s1, s2])
+        self.assertEqual(results[ping.get_server_key(s1)], -1)
+        self.assertEqual(results[ping.get_server_key(s2)], -1)
 
 
 class TestUpdaterPathsAndI18n(unittest.TestCase):
-    def test_updater_targets_patten_and_v301(self):
-        self.assertEqual(updater.CURRENT_VERSION, "v3.0.1")
+    def test_updater_targets_patten_and_version_ordering(self):
+        self.assertTrue(updater.CURRENT_VERSION.startswith("v"))
         self.assertEqual(updater.GITHUB_UPSTREAM_REPO, "patterniha/PattN")
         self.assertEqual(updater.PATTEN_UPSTREAM_REPO, "patterniha/PattN")
         u = updater.AutoUpdater()
         self.assertGreater(u.parse_version("8.0.6-P51"), u.parse_version("8.0.6-P50"))
         self.assertGreater(u.parse_version("v3.1.0"), u.parse_version("v3.0.1"))
+        self.assertGreater(u.parse_version("v3.0.1"), u.parse_version("v3.0.1-beta.1"))
+        self.assertGreater(u.parse_version("8.0.6-P51"), u.parse_version("8.0.6-P51-beta.1"))
 
-    def test_paths_prefers_patten_layout(self):
+    def test_check_app_self_update_strict_asset_match(self):
+        u = updater.AutoUpdater()
+        fake_rel = {
+            "tag_name": "v9.9.9",
+            "draft": False,
+            "prerelease": False,
+            "assets": [
+                {"name": "v2rayN-windows-64.exe", "browser_download_url": "https://github.com/x/y/v2rayN.exe", "size": 100},
+            ],
+        }
+        with patch.object(updater.SmartDownloader, "get_json_with_mirrors", return_value=fake_rel):
+            res = u.check_app_self_update()
+            self.assertFalse(res["update_available"])
+
+        fake_rel["assets"].append({
+            "name": "AnitaVPN_Setup_v9.9.9.exe",
+            "browser_download_url": "https://github.com/asyralzibala-commits/v2rayN/releases/download/v9.9.9/AnitaVPN_Setup_v9.9.9.exe",
+            "size": 20_000_000,
+        })
+        with patch.object(updater.SmartDownloader, "get_json_with_mirrors", return_value=fake_rel):
+            res2 = u.check_app_self_update()
+            self.assertTrue(res2["update_available"])
+
+    def test_safe_replace_binary_rolls_back_on_replace_failure(self):
+        u = updater.AutoUpdater()
         with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "xray.exe")
+            new_bin = os.path.join(tmp, "xray_new.exe")
+            with open(target, "wb") as f:
+                f.write(b"old-binary")
+            with open(new_bin, "wb") as f:
+                f.write(b"new-binary")
+
+            with patch("core.updater.os.replace", side_effect=OSError("locked")):
+                ok = u._safe_replace_binary(target, new_bin, "xray.exe")
+            self.assertFalse(ok)
+            self.assertTrue(os.path.exists(target))
+            with open(target, "rb") as f:
+                self.assertEqual(f.read(), b"old-binary")
+
+    def test_smartdownloader_never_disables_system_proxy(self):
+        mock_resp = MagicMock(status_code=200)
+        mock_sess = MagicMock()
+        mock_sess.request.return_value = mock_resp
+        with patch.object(updater.SmartDownloader, "is_port_open", return_value=False), \
+             patch.object(updater.SmartDownloader, "get_session", return_value=mock_sess):
+            res = updater.SmartDownloader.request_with_fallback("GET", "https://example.com")
+            self.assertIs(res, mock_resp)
+        self.assertFalse(hasattr(updater, "set_windows_system_proxy"))
+
+    def test_paths_prefers_patten_canonical_core_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stale_xray = os.path.join(tmp, "patten", "xray.exe")
             patten_exe = os.path.join(tmp, "patten", "PattN.exe")
             xray_exe = os.path.join(tmp, "patten", "bin", "xray", "xray.exe")
             sb_exe = os.path.join(tmp, "patten", "bin", "sing_box", "sing-box.exe")
             aether_exe = os.path.join(tmp, "patten", "bin", "aether", "aether.exe")
-            for f in (patten_exe, xray_exe, sb_exe, aether_exe):
+            for f in (stale_xray, patten_exe, xray_exe, sb_exe, aether_exe):
                 os.makedirs(os.path.dirname(f), exist_ok=True)
                 open(f, "wb").close()
 
-            with patch.object(paths, "get_base_dir", return_value=tmp):
+            with patch.object(paths, "get_base_dir", return_value=tmp), \
+                 patch.object(paths, "get_data_dir", return_value=os.path.join(tmp, "userdata")):
                 self.assertEqual(paths.get_bin_path("PattN.exe"), os.path.abspath(patten_exe))
                 self.assertEqual(paths.get_bin_path("xray.exe"), os.path.abspath(xray_exe))
                 self.assertEqual(paths.get_bin_path("sing-box.exe"), os.path.abspath(sb_exe))
@@ -235,8 +434,8 @@ class TestUpdaterPathsAndI18n(unittest.TestCase):
         self.assertIn("PattN", i18n.TRANSLATIONS["fa"]["app_title"])
         self.assertIn("PattN", i18n.TRANSLATIONS["en"]["btn_launch_patten"])
         self.assertIn("PattN", i18n.TRANSLATIONS["fa"]["btn_launch_patten"])
-        self.assertIn("btn_choose_config", i18n.TRANSLATIONS["en"])
-        self.assertIn("btn_advanced", i18n.TRANSLATIONS["fa"])
+        self.assertEqual(i18n.TRANSLATIONS["fa"]["all_subs_option"], "🌐 همه اشتراک‌ها")
+        self.assertEqual(i18n.TRANSLATIONS["fa"]["tab_tools"], "🚀 ابزارهای حرفه‌ای")
 
 
 class TestExpressiveShapes(unittest.TestCase):
@@ -261,7 +460,7 @@ class TestExpressiveShapes(unittest.TestCase):
         pts = shapes.pinched_pill_points(204, 64, pinch=0.10, steps=240)
         self.assertEqual(len(pts), 240)
         top_center = min(pts, key=lambda p: abs(p[0] - 102.0) if p[1] < 32 else 999)
-        self.assertGreater(top_center[1], 1.5)  # visible pinch inset at top center
+        self.assertGreater(top_center[1], 1.5)
 
     def test_pillow_renderers_if_available(self):
         if shapes.Image is None:
@@ -270,19 +469,28 @@ class TestExpressiveShapes(unittest.TestCase):
         self.assertEqual(shapes.render_squircle(286, 72).size, (286, 72))
         self.assertEqual(shapes.render_starburst(192).size, (192, 192))
         self.assertEqual(shapes.render_pinched_pill(204, 64).size, (204, 64))
+        self.assertEqual(shapes.render_starburst(100, output_scale=2).size, (200, 200))
 
     def test_no_ctkbutton_compound_center_in_main(self):
-        """Regression guard: CustomTkinter CTkButton silently hides widgets when compound='center'."""
-        import re
+        """AST regression guard: CustomTkinter CTkButton silently hides widgets when compound='center'."""
         main_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "main.py")
         with open(main_path, "r", encoding="utf-8") as f:
-            src = f.read()
-        for match in re.finditer(r"CTkButton\([^)]*\)", src, flags=re.DOTALL):
-            self.assertNotIn(
-                'compound="center"',
-                match.group(0),
-                f"CTkButton must not use compound='center': {match.group(0)[:80]}",
-            )
+            tree = ast.parse(f.read(), filename=main_path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func_name = ""
+                if isinstance(node.func, ast.Attribute):
+                    func_name = node.func.attr
+                elif isinstance(node.func, ast.Name):
+                    func_name = node.func.id
+                if func_name == "CTkButton":
+                    for kw in node.keywords:
+                        if kw.arg == "compound" and isinstance(kw.value, ast.Constant):
+                            self.assertNotEqual(
+                                kw.value.value,
+                                "center",
+                                f"CTkButton at line {node.lineno} must not use compound='center'",
+                            )
 
 
 if __name__ == "__main__":
