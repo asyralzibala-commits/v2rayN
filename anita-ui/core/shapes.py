@@ -1,5 +1,5 @@
 """
-Material 3 Expressive shape geometry & supersampled Pillow renderers for Anita VPN v3.0.1.
+Material 3 Expressive shape geometry & supersampled Pillow renderers for Anita VPN v3.0.2.
 Geometry helpers are pure stdlib (math) so they can be unit-tested without Pillow.
 """
 import math

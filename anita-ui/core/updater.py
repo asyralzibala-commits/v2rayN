@@ -26,7 +26,7 @@ GITHUB_FORK_REPO = "asyralzibala-commits/v2rayN"
 GITHUB_UPSTREAM_REPO = "patterniha/PattN"
 PATTEN_UPSTREAM_REPO = "patterniha/PattN"
 ANITA_RELEASE_REPO = "asyralzibala-commits/v2rayN"
-CURRENT_VERSION = "v3.0.1"
+CURRENT_VERSION = "v3.0.2"
 DEFAULT_PATTEN_TAG = "8.0.6-P51"
 _ENGINE_PROCESSES = ("PattN.exe", "xray.exe", "sing-box.exe", "aether.exe", "mihomo.exe")
 

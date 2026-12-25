@@ -34,7 +34,7 @@ from core.subscription import (
 from core.updater import AutoUpdater, CURRENT_VERSION
 from core.vpn import VPNManager, cleanup_stale_system_proxy
 
-# Anita VPN v3.0.1 — Material 3 Expressive Palette (Obsidian Black + Anita Gold)
+# Anita VPN v3.0.2 — Material 3 Expressive Palette (Obsidian Black + Anita Gold)
 BG_DARK = "#0A0908"
 SURFACE_COLOR = "#161411"
 SURFACE_ELEVATED = "#221F1A"
