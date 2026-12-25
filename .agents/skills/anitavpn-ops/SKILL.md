@@ -27,13 +27,19 @@ Whenever starting work in the `ANITAVPN` repository root (`asyralzibala-commits/
    - Never force-push `master` without explicit user confirmation.
 
 3. **Build, Test & Release Commands:**
-   - **SDK:** `.NET 10 SDK` (`net10.0`; Windows WPF requires Windows SDK `net10.0-windows10.0.19041.0`).
-   - **Tests:**
-     ```bash
-     dotnet test --project ./v2rayN/ServiceLib.Tests -c Release
-     ```
-     (If `.NET 10 SDK` is not installed locally, rely on `.github/workflows/test.yml` after pushing.)
-   - **CI / Release Builds:**
-     - `.github/workflows/build-all.yml` dispatches platform builds (`build-windows.yml`, `build-windows-desktop.yml`, `build-windows-x86.yml`, `build-linux.yml`, `build-osx.yml`).
-     - GitHub Releases are published as `Anita VPN v2.x.x` (latest at setup: `v2.6.0`).
-     - Packaging scripts for Linux/macOS live at the repo root (`package-debian*.sh`, `package-rhel*.sh`, `package-osx.sh`).
+   - **Anita VPN Skin (`anita-ui/`, v2.9.0 — PattN Engine):**
+     - Engine source: `patterniha/PattN` (`8.0.6-P51`), bundled under `patten/` (`PattN.exe`, `xray.exe`, `sing-box.exe`, `aether.exe`, `mihomo.exe`, `geoip.dat`, `geosite.dat`).
+     - Python unit tests:
+       ```bash
+       PYTHONPATH=anita-ui python -m unittest discover -s anita-ui/tests -v
+       ```
+     - Windows CI/Release build: `.github/workflows/build-anita-windows.yml` (builds `AnitaVPN_Portable_v2.9.0.zip` & `AnitaVPN_Setup_v2.9.0.exe`; dispatch with `publish_release=true` to publish a GitHub Release).
+   - **Upstream C# Solution (`v2rayN/`):**
+     - **SDK:** `.NET 10 SDK` (`net10.0`; Windows WPF requires Windows SDK `net10.0-windows10.0.19041.0`).
+     - **Tests:**
+       ```bash
+       dotnet test --project ./v2rayN/ServiceLib.Tests -c Release
+       ```
+       (If `.NET 10 SDK` is not installed locally, rely on `.github/workflows/test.yml` after pushing.)
+     - **Legacy CI / Release Builds:** `.github/workflows/build-all.yml` and packaging scripts (`package-debian*.sh`, `package-rhel*.sh`, `package-osx.sh`).
+   - GitHub Releases are published as `Anita VPN v2.x.x` (previous: `v2.6.0`; current PattN-based build: `v2.9.0` before `v3.0.0`).

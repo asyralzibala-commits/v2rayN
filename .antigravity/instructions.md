@@ -10,19 +10,27 @@
 - **Language & Tone:** Communicate concisely in **Persian (Farsi)** by default, or match the user's language if they write in English.
 
 > [!NOTE]
-> As of the initial multi-device Antigravity setup, `origin/master` is based on unmodified upstream `v2rayN 7.25.5` (`f5747bb3`, 271 commits behind `upstream/master`), while GitHub Releases (`v2.3.0`–`v2.6.0`) host built **Anita VPN** binaries (e.g. `AnitaVPN_Portable_v2.6.0.zip`, `AnitaVPN_Setup_v2.6.0.exe`). Any custom Anita VPN source changes should be committed and pushed to `origin/master` from the original build machine so every device builds from the same source tree.
+> As of `v2.9.0`, the recovered **Anita VPN** Python/CustomTkinter skin lives in `anita-ui/` and targets [`patterniha/PattN`](https://github.com/patterniha/PattN) (`8.0.6-P51`) as its bundled engine and upstream auto-update source (replacing `2dust/v2rayN` in `v2.6.0`). Windows Portable & Setup installers are built automatically via `.github/workflows/build-anita-windows.yml` (PyInstaller + Inno Setup + `PattN-windows-64.zip`).
 
-## 2. Key Modules (`v2rayN/`)
-- `v2rayN/ServiceLib/` — Shared core library (`Handler/`, `Manager/`, `Models/`, `Services/`, `ViewModels/`, `Resx/` localization, `Common/`, `Helper/`, `Sample/`).
-- `v2rayN/v2rayN/` — Windows WPF desktop client (`Views/`, `ViewModels/`, `Converters/`, `Resources/`).
-- `v2rayN/v2rayN.Desktop/` — Cross-platform Avalonia UI client for Windows, Linux, and macOS (`Views/`, `ViewModels/`, `Assets/`).
-- `v2rayN/AmazTool/` — Update/restart helper tool.
-- `v2rayN/GlobalHotKeys/` — Cross-platform global hotkey library.
-- `v2rayN/ServiceLib.Tests/` — Unit test project (`TUnit` / `Microsoft.Testing.Platform`).
-- `v2rayN/ServiceLib.UdpTest/` — UDP testing utility.
-- `v2rayN/Directory.Build.props` & `v2rayN/Directory.Packages.props` — Version (`7.25.5` at setup), target framework, and central NuGet package versions.
+## 2. Key Modules
+- `anita-ui/` — **Anita VPN Desktop Skin (`v2.9.0`, PattN Engine):**
+  - `main.py` — CustomTkinter GUI (Simple View + 5-tab Advanced View, Persian/English RTL switching, TLS Fragment & TUN/Proxy toggles, tray icon).
+  - `core/` — `paths.py`, `i18n.py`, `subscription.py`, `vpn.py` (Xray + Sing-box 1.12+ TUN + Hysteria2/TUIC direct + TLS Fragment + diagnostics), `updater.py` (`patterniha/PattN`), `ping.py`, `admin.py`.
+  - `assets/` — Brand icons and logos (`logo.png`, `app.ico`, previews).
+  - `tests/test_core.py` — Unit tests (`PYTHONPATH=anita-ui python -m unittest discover -s anita-ui/tests -v`).
+  - `AnitaVPN.spec`, `installer.iss`, `requirements.txt` — PyInstaller & Inno Setup packaging.
+- `v2rayN/` — Forked upstream C# `.NET 10` solution:
+  - `v2rayN/ServiceLib/` — Shared core library (`Handler/`, `Manager/`, `Models/`, `Services/`, `ViewModels/`, `Resx/` localization, `Common/`, `Helper/`, `Sample/`).
+  - `v2rayN/v2rayN/` — Windows WPF desktop client (`Views/`, `ViewModels/`, `Converters/`, `Resources/`).
+  - `v2rayN/v2rayN.Desktop/` — Cross-platform Avalonia UI client for Windows, Linux, and macOS (`Views/`, `ViewModels/`, `Assets/`).
+  - `v2rayN/AmazTool/` — Update/restart helper tool.
+  - `v2rayN/GlobalHotKeys/` — Cross-platform global hotkey library.
+  - `v2rayN/ServiceLib.Tests/` — Unit test project (`TUnit` / `Microsoft.Testing.Platform`).
+  - `v2rayN/ServiceLib.UdpTest/` — UDP testing utility.
+  - `v2rayN/Directory.Build.props` & `v2rayN/Directory.Packages.props` — Version (`7.25.5` at setup), target framework, and central NuGet package versions.
 
 ## 3. Packaging & GitHub Actions Workflows (`.github/workflows/`)
+- `build-anita-windows.yml` — Runs `anita-ui/tests`, builds `AnitaVPN.exe` with PyInstaller, bundles `PattN-windows-64.zip` from `patterniha/PattN`, packages `AnitaVPN_Portable_v2.9.0.zip` & `AnitaVPN_Setup_v2.9.0.exe`, and optionally publishes a GitHub Release (`workflow_dispatch` with `publish_release: true`).
 - `test.yml` — Runs `dotnet test --project ./v2rayN/ServiceLib.Tests -c Release` on `ubuntu-latest` with `.NET 10.x`.
 - `build-all.yml` — Manual `workflow_dispatch` trigger that dispatches `build-windows.yml`, `build-windows-desktop.yml`, `build-windows-x86.yml`, `build-linux.yml`, and `build-osx.yml`.
 - `package-zip.yml`, `upload-sign.yml`, `pub-key.yml`, `winget-publish.yml` — Packaging and release signing/publishing workflows.
