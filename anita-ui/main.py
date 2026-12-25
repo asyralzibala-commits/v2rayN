@@ -57,6 +57,86 @@ ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("dark-blue")
 
 
+class ExpressiveShapeButton(ctk.CTkFrame):
+    """Clickable Material 3 Expressive shape button built on CTkLabel (supports compound='center')."""
+
+    def __init__(
+        self,
+        master,
+        text: str,
+        image,
+        hover_image=None,
+        width: int = 200,
+        height: int = 64,
+        text_color: str = TEXT_DARK,
+        font=None,
+        command=None,
+        bg_color: str = BG_DARK,
+        **kwargs,
+    ):
+        super().__init__(master, width=width, height=height, fg_color=bg_color, corner_radius=0, **kwargs)
+        self.pack_propagate(False)
+        self._normal_image = image
+        self._hover_image = hover_image if hover_image is not None else image
+        self._command = command
+        self._is_hovered = False
+
+        self._lbl = ctk.CTkLabel(
+            self,
+            text=text,
+            image=self._normal_image,
+            compound="center",
+            width=width,
+            height=height,
+            fg_color=bg_color,
+            text_color=text_color,
+            font=font,
+            cursor="hand2",
+        )
+        self._lbl.pack(fill="both", expand=True)
+
+        targets = [self, self._lbl]
+        if hasattr(self._lbl, "_label"):
+            targets.append(self._lbl._label)
+        for widget in targets:
+            widget.bind("<Button-1>", self._on_click)
+            widget.bind("<Enter>", self._on_enter)
+            widget.bind("<Leave>", self._on_leave)
+
+    def _on_click(self, _event=None):
+        if self._command:
+            self._command()
+
+    def _on_enter(self, _event=None):
+        self._is_hovered = True
+        if self._hover_image is not None:
+            self._lbl.configure(image=self._hover_image)
+
+    def _on_leave(self, _event=None):
+        self._is_hovered = False
+        if self._normal_image is not None:
+            self._lbl.configure(image=self._normal_image)
+
+    def configure_button(self, text=None, image=None, hover_image=None, text_color=None):
+        if image is not None:
+            self._normal_image = image
+        if hover_image is not None:
+            self._hover_image = hover_image
+        lbl_kwargs = {}
+        if text is not None:
+            lbl_kwargs["text"] = text
+        if text_color is not None:
+            lbl_kwargs["text_color"] = text_color
+        if image is not None or hover_image is not None:
+            lbl_kwargs["image"] = self._hover_image if self._is_hovered else self._normal_image
+        if lbl_kwargs:
+            self._lbl.configure(**lbl_kwargs)
+
+    def set_frame_image(self, image):
+        """Sets an animation frame image without overwriting hover logic."""
+        self._lbl.configure(image=image)
+
+
 class AnitaVPNApp(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -82,8 +162,8 @@ class AnitaVPNApp(ctk.CTk):
         self._anim_frame = 0
 
         self.title(tr("app_title", version=CURRENT_VERSION))
-        self.geometry("430x740")
-        self.minsize(400, 680)
+        self.geometry("430x720")
+        self.minsize(400, 660)
         self.configure(fg_color=BG_DARK)
 
         # Window icon
@@ -118,27 +198,27 @@ class AnitaVPNApp(ctk.CTk):
     def _init_expressive_assets(self):
         logo_path = self._find_logo_path()
 
-        # 1. Top circular Anita gold logo medallion (132x132)
-        medallion_pil = render_circle_logo(132, bg_color=ACCENT_YELLOW, logo_path=logo_path)
-        self.img_logo_medallion = ctk.CTkImage(light_image=medallion_pil, dark_image=medallion_pil, size=(132, 132))
+        # 1. Top circular Anita gold logo medallion (120x120)
+        medallion_pil = render_circle_logo(120, bg_color=ACCENT_YELLOW, logo_path=logo_path)
+        self.img_logo_medallion = ctk.CTkImage(light_image=medallion_pil, dark_image=medallion_pil, size=(120, 120))
 
-        # 2. Squircle "Choose configuration / link" (286x72)
-        sq_norm = render_squircle(286, 72, fill=SURFACE_COLOR, border_color=ACCENT_YELLOW, border_width=2)
-        sq_hov = render_squircle(286, 72, fill=SURFACE_ELEVATED, border_color=ACCENT_YELLOW_HOVER, border_width=2)
-        self.img_squircle = ctk.CTkImage(light_image=sq_norm, dark_image=sq_norm, size=(286, 72))
-        self.img_squircle_hover = ctk.CTkImage(light_image=sq_hov, dark_image=sq_hov, size=(286, 72))
+        # 2. Squircle "Choose configuration / link" (286x66)
+        sq_norm = render_squircle(286, 66, fill=SURFACE_COLOR, border_color=ACCENT_YELLOW, border_width=2)
+        sq_hov = render_squircle(286, 66, fill=SURFACE_ELEVATED, border_color=ACCENT_YELLOW_HOVER, border_width=2)
+        self.img_squircle = ctk.CTkImage(light_image=sq_norm, dark_image=sq_norm, size=(286, 66))
+        self.img_squircle_hover = ctk.CTkImage(light_image=sq_hov, dark_image=sq_hov, size=(286, 66))
 
-        # 3. Hero scalloped starburst Connect button (192x192) — 12 rotating frames for connecting animation
+        # 3. Hero scalloped starburst Connect button (184x184) — 12 rotating frames for connecting animation
         self.img_star_frames = []
         for i in range(12):
-            frame_pil = render_starburst(192, fill=ACCENT_YELLOW, lobes=10, amplitude=0.105, angle_deg=i * 3.0)
-            self.img_star_frames.append(ctk.CTkImage(light_image=frame_pil, dark_image=frame_pil, size=(192, 192)))
+            frame_pil = render_starburst(184, fill=ACCENT_YELLOW, lobes=10, amplitude=0.105, angle_deg=i * 3.0)
+            self.img_star_frames.append(ctk.CTkImage(light_image=frame_pil, dark_image=frame_pil, size=(184, 184)))
 
-        star_hov = render_starburst(192, fill=ACCENT_YELLOW_HOVER, lobes=10, amplitude=0.105, angle_deg=0.0)
-        self.img_star_hover = ctk.CTkImage(light_image=star_hov, dark_image=star_hov, size=(192, 192))
+        star_hov = render_starburst(184, fill=ACCENT_YELLOW_HOVER, lobes=10, amplitude=0.105, angle_deg=0.0)
+        self.img_star_hover = ctk.CTkImage(light_image=star_hov, dark_image=star_hov, size=(184, 184))
 
         star_conn = render_starburst(
-            192,
+            184,
             fill=ACCENT_GREEN,
             lobes=10,
             amplitude=0.105,
@@ -147,7 +227,7 @@ class AnitaVPNApp(ctk.CTk):
             ring_width=4,
         )
         star_conn_hov = render_starburst(
-            192,
+            184,
             fill=ACCENT_GREEN_HOVER,
             lobes=10,
             amplitude=0.105,
@@ -155,14 +235,14 @@ class AnitaVPNApp(ctk.CTk):
             ring_color=ACCENT_YELLOW_HOVER,
             ring_width=4,
         )
-        self.img_star_connected = ctk.CTkImage(light_image=star_conn, dark_image=star_conn, size=(192, 192))
-        self.img_star_connected_hover = ctk.CTkImage(light_image=star_conn_hov, dark_image=star_conn_hov, size=(192, 192))
+        self.img_star_connected = ctk.CTkImage(light_image=star_conn, dark_image=star_conn, size=(184, 184))
+        self.img_star_connected_hover = ctk.CTkImage(light_image=star_conn_hov, dark_image=star_conn_hov, size=(184, 184))
 
-        # 4. Pinched hourglass "Advanced" button (204x64)
-        pp_norm = render_pinched_pill(204, 64, fill=SURFACE_COLOR, border_color=ACCENT_YELLOW, border_width=2, pinch=0.10)
-        pp_hov = render_pinched_pill(204, 64, fill=SURFACE_ELEVATED, border_color=ACCENT_YELLOW_HOVER, border_width=2, pinch=0.10)
-        self.img_pinched = ctk.CTkImage(light_image=pp_norm, dark_image=pp_norm, size=(204, 64))
-        self.img_pinched_hover = ctk.CTkImage(light_image=pp_hov, dark_image=pp_hov, size=(204, 64))
+        # 4. Pinched hourglass "Advanced" button (200x60)
+        pp_norm = render_pinched_pill(200, 60, fill=SURFACE_COLOR, border_color=ACCENT_YELLOW, border_width=2, pinch=0.10)
+        pp_hov = render_pinched_pill(200, 60, fill=SURFACE_ELEVATED, border_color=ACCENT_YELLOW_HOVER, border_width=2, pinch=0.10)
+        self.img_pinched = ctk.CTkImage(light_image=pp_norm, dark_image=pp_norm, size=(200, 60))
+        self.img_pinched_hover = ctk.CTkImage(light_image=pp_hov, dark_image=pp_hov, size=(200, 60))
 
     def _is_rtl(self):
         return get_language() == "fa"
@@ -308,7 +388,7 @@ class AnitaVPNApp(ctk.CTk):
     def _switch_to_simple(self):
         self.settings["advanced_mode"] = False
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings={"advanced_mode": False})
-        self.geometry("430x740")
+        self.geometry("430x720")
         self.setup_ui()
 
     def _format_simple_sub_status(self):
@@ -338,7 +418,7 @@ class AnitaVPNApp(ctk.CTk):
 
         # 1. Top Circular Anita Gold Medallion
         logo_lbl = ctk.CTkLabel(stack, text="", image=self.img_logo_medallion, fg_color="transparent")
-        logo_lbl.pack(pady=(18, 12))
+        logo_lbl.pack(pady=(14, 10))
 
         # 2. Compact Status & Active Node Readout
         status_key = "status_connected" if self.is_connected else ("status_connecting" if self.is_connecting else "status_disconnected")
@@ -361,7 +441,7 @@ class AnitaVPNApp(ctk.CTk):
             font=ctk.CTkFont(size=12),
             text_color=TEXT_MUTED,
         )
-        self.status_sublabel.pack(pady=(4, 24))
+        self.status_sublabel.pack(pady=(4, 18))
 
         # 3. Squircle "Choose configuration / link" Button
         subs = self.data.get("subscriptions", [])
@@ -370,77 +450,53 @@ class AnitaVPNApp(ctk.CTk):
         if total_nodes > 0:
             cfg_label = f"{cfg_label} ({total_nodes})"
 
-        self.config_btn = ctk.CTkButton(
+        self.config_btn = ExpressiveShapeButton(
             stack,
             text=cfg_label,
             image=self.img_squircle,
-            compound="center",
+            hover_image=self.img_squircle_hover,
             width=286,
-            height=72,
-            fg_color="transparent",
-            hover_color=BG_DARK,
-            border_width=0,
+            height=66,
             font=ctk.CTkFont(size=13, weight="bold"),
             text_color=TEXT_PRIMARY,
             command=self.open_config_picker_modal,
         )
-        self.config_btn.pack(pady=(0, 24))
-        self.config_btn.bind("<Enter>", lambda e: self.config_btn.configure(image=self.img_squircle_hover))
-        self.config_btn.bind("<Leave>", lambda e: self.config_btn.configure(image=self.img_squircle))
+        self.config_btn.pack(pady=(0, 18))
 
         # 4. Hero Scalloped Starburst Connect Button
         btn_text = tr("btn_disconnect") if self.is_connected else (tr("btn_cancel") if self.is_connecting else tr("btn_connect"))
         star_img = self.img_star_connected if self.is_connected else self.img_star_frames[0]
+        star_hov = self.img_star_connected_hover if self.is_connected else self.img_star_hover
 
-        self.connect_btn = ctk.CTkButton(
+        self.connect_btn = ExpressiveShapeButton(
             stack,
             text=btn_text,
             image=star_img,
-            compound="center",
-            width=192,
-            height=192,
-            fg_color="transparent",
-            hover_color=BG_DARK,
-            border_width=0,
+            hover_image=star_hov,
+            width=184,
+            height=184,
             font=ctk.CTkFont(size=18, weight="bold"),
             text_color=TEXT_DARK,
             command=self.toggle_connection,
         )
-        self.connect_btn.pack(pady=(0, 26))
-        self.connect_btn.bind("<Enter>", self._on_connect_hover_enter)
-        self.connect_btn.bind("<Leave>", self._on_connect_hover_leave)
+        self.connect_btn.pack(pady=(0, 20))
 
         # 5. Bottom Pinched Hourglass "Advanced" Button
-        self.advanced_btn = ctk.CTkButton(
+        self.advanced_btn = ExpressiveShapeButton(
             stack,
             text=tr("btn_advanced"),
             image=self.img_pinched,
-            compound="center",
-            width=204,
-            height=64,
-            fg_color="transparent",
-            hover_color=BG_DARK,
-            border_width=0,
+            hover_image=self.img_pinched_hover,
+            width=200,
+            height=60,
             font=ctk.CTkFont(size=14, weight="bold"),
             text_color=ACCENT_YELLOW,
             command=self._switch_to_advanced,
         )
         self.advanced_btn.pack(pady=(0, 10))
-        self.advanced_btn.bind("<Enter>", lambda e: self.advanced_btn.configure(image=self.img_pinched_hover))
-        self.advanced_btn.bind("<Leave>", lambda e: self.advanced_btn.configure(image=self.img_pinched))
 
         if self.is_connecting:
             self._start_starburst_animation()
-
-    def _on_connect_hover_enter(self, _event=None):
-        if self.is_connecting or not hasattr(self, "connect_btn") or not self.connect_btn.winfo_exists():
-            return
-        self.connect_btn.configure(image=self.img_star_connected_hover if self.is_connected else self.img_star_hover)
-
-    def _on_connect_hover_leave(self, _event=None):
-        if self.is_connecting or not hasattr(self, "connect_btn") or not self.connect_btn.winfo_exists():
-            return
-        self.connect_btn.configure(image=self.img_star_connected if self.is_connected else self.img_star_frames[0])
 
     def _start_starburst_animation(self):
         if self._anim_after_id is not None:
@@ -460,7 +516,7 @@ class AnitaVPNApp(ctk.CTk):
             self._anim_after_id = None
             return
         self._anim_frame = (self._anim_frame + 1) % len(self.img_star_frames)
-        self.connect_btn.configure(image=self.img_star_frames[self._anim_frame])
+        self.connect_btn.set_frame_image(self.img_star_frames[self._anim_frame])
         self._anim_after_id = self.after(55, self._animate_connect_starburst)
 
     # ------------------------------------------------------------------
@@ -706,7 +762,7 @@ class AnitaVPNApp(ctk.CTk):
             cfg_label = tr("btn_choose_config")
             if total_nodes := total_all:
                 cfg_label = f"{cfg_label} ({total_nodes})"
-            self.config_btn.configure(text=cfg_label)
+            self.config_btn.configure_button(text=cfg_label)
 
         if hasattr(self, "status_sublabel") and self.status_sublabel.winfo_exists() and not self.is_connecting:
             self.status_sublabel.configure(text=self._format_simple_sub_status())
@@ -1407,7 +1463,7 @@ class AnitaVPNApp(ctk.CTk):
                     return False, False
                 t0 = time.perf_counter()
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "AnitaVPN/3.0.0"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "AnitaVPN/3.0.1"})
                     with opener.open(req, timeout=12) as resp:
                         if resp.status in (200, 204):
                             elapsed = time.perf_counter() - t0
@@ -1524,11 +1580,26 @@ class AnitaVPNApp(ctk.CTk):
                 self.status_label.configure(text=tr("status_disconnected"), text_color=TEXT_PRIMARY)
         if hasattr(self, "connect_btn") and self.connect_btn.winfo_exists():
             if self.is_connected:
-                self.connect_btn.configure(text=tr("btn_disconnect"), image=self.img_star_connected, text_color=TEXT_DARK)
+                self.connect_btn.configure_button(
+                    text=tr("btn_disconnect"),
+                    image=self.img_star_connected,
+                    hover_image=self.img_star_connected_hover,
+                    text_color=TEXT_DARK,
+                )
             elif self.is_connecting:
-                self.connect_btn.configure(text=tr("btn_cancel"), image=self.img_star_frames[self._anim_frame], text_color=TEXT_DARK)
+                self.connect_btn.configure_button(
+                    text=tr("btn_cancel"),
+                    image=self.img_star_frames[self._anim_frame],
+                    hover_image=self.img_star_frames[self._anim_frame],
+                    text_color=TEXT_DARK,
+                )
             else:
-                self.connect_btn.configure(text=tr("btn_connect"), image=self.img_star_frames[0], text_color=TEXT_DARK)
+                self.connect_btn.configure_button(
+                    text=tr("btn_connect"),
+                    image=self.img_star_frames[0],
+                    hover_image=self.img_star_hover,
+                    text_color=TEXT_DARK,
+                )
         self._set_sub_status(sub_text)
 
     # ------------------------------------------------------------------

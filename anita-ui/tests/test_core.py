@@ -203,13 +203,13 @@ class TestVPNConfigGeneration(unittest.TestCase):
 
 
 class TestUpdaterPathsAndI18n(unittest.TestCase):
-    def test_updater_targets_patten_and_v300(self):
-        self.assertEqual(updater.CURRENT_VERSION, "v3.0.0")
+    def test_updater_targets_patten_and_v301(self):
+        self.assertEqual(updater.CURRENT_VERSION, "v3.0.1")
         self.assertEqual(updater.GITHUB_UPSTREAM_REPO, "patterniha/PattN")
         self.assertEqual(updater.PATTEN_UPSTREAM_REPO, "patterniha/PattN")
         u = updater.AutoUpdater()
         self.assertGreater(u.parse_version("8.0.6-P51"), u.parse_version("8.0.6-P50"))
-        self.assertGreater(u.parse_version("v3.1.0"), u.parse_version("v3.0.0"))
+        self.assertGreater(u.parse_version("v3.1.0"), u.parse_version("v3.0.1"))
 
     def test_paths_prefers_patten_layout(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -270,6 +270,19 @@ class TestExpressiveShapes(unittest.TestCase):
         self.assertEqual(shapes.render_squircle(286, 72).size, (286, 72))
         self.assertEqual(shapes.render_starburst(192).size, (192, 192))
         self.assertEqual(shapes.render_pinched_pill(204, 64).size, (204, 64))
+
+    def test_no_ctkbutton_compound_center_in_main(self):
+        """Regression guard: CustomTkinter CTkButton silently hides widgets when compound='center'."""
+        import re
+        main_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "main.py")
+        with open(main_path, "r", encoding="utf-8") as f:
+            src = f.read()
+        for match in re.finditer(r"CTkButton\([^)]*\)", src, flags=re.DOTALL):
+            self.assertNotIn(
+                'compound="center"',
+                match.group(0),
+                f"CTkButton must not use compound='center': {match.group(0)[:80]}",
+            )
 
 
 if __name__ == "__main__":
