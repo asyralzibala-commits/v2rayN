@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from core import downloader, i18n, paths, ping, self_update, shapes, subscription, updater, version, vpn
+from core import downloader, i18n, paths, patten_sync, ping, self_update, shapes, subscription, updater, version, vpn
 
 
 class TestSubscriptionParser(unittest.TestCase):
@@ -411,6 +411,306 @@ class TestVPNConfigGeneration(unittest.TestCase):
         ip_rule = next(r for r in rules if "ip_cidr" in r)
         self.assertEqual(ip_rule["ip_cidr"], ["1.2.3.4/32", "2001:db8::1/128"])
 
+    def test_aether_parsing_command_and_bridge_config(self):
+        s_masque = subscription.parse_aether("aether://masque?scan=verified#TestMasque")
+        self.assertEqual(s_masque["type"], "aether")
+        self.assertEqual(s_masque["tag"], "TestMasque")
+        self.assertEqual(s_masque["aether_mode"], "masque")
+        self.assertEqual(s_masque["aether_scan"], "verified")
+        self.assertEqual(s_masque["aether_transport"], "h3")
+        self.assertEqual(s_masque["endpoint"], "")
+
+        s_gool = subscription.parse_aether("aether://gool?scan=ironclad&peer=162.159.192.1:2408&h2=1&noize=gfw")
+        self.assertEqual(s_gool["type"], "aether")
+        self.assertEqual(s_gool["aether_mode"], "gool")
+        self.assertEqual(s_gool["aether_scan"], "ironclad")
+        self.assertEqual(s_gool["aether_transport"], "h2")
+        self.assertEqual(s_gool["aether_noize"], "gfw")
+        self.assertEqual(s_gool["endpoint"], "162.159.192.1:2408")
+        self.assertEqual(s_gool["server"], "162.159.192.1:2408")
+
+        s_mim = subscription.parse_aether("aether://mim?scan=turbo")
+        self.assertEqual(s_mim["aether_mode"], "mim")
+        s_wg = subscription.parse_aether("aether://wireguard?scan=thorough&noize=aggressive")
+        self.assertEqual(s_wg["aether_mode"], "wg")
+        self.assertEqual(s_wg["aether_noize"], "aggressive")
+
+        s_ep_host = subscription.parse_aether("aether://162.159.192.1:2408?mode=gool&scan=turbo")
+        self.assertEqual(s_ep_host["aether_mode"], "gool")
+        self.assertEqual(s_ep_host["aether_scan"], "turbo")
+        self.assertEqual(s_ep_host["endpoint"], "162.159.192.1:2408")
+
+        parsed_list = subscription.parse_raw_text("aether://masque?scan=balanced#FromRaw")
+        self.assertEqual(len(parsed_list), 1)
+        self.assertEqual(parsed_list[0]["type"], "aether")
+
+        s_default = subscription.create_aether_server(mode="unknown", scan="bogus")
+        self.assertEqual(s_default["aether_mode"], "masque")
+        self.assertEqual(s_default["aether_scan"], "balanced")
+
+        cmd = self.mgr.build_aether_command(s_gool, bind_addr="127.0.0.1:10818", enable_fragment=True)
+        self.assertTrue(cmd[0].lower().endswith("aether.exe"))
+        self.assertEqual(
+            cmd[1:],
+            [
+                "--bind", "127.0.0.1:10818", "--gool", "-4", "--h2",
+                "--scan", "ironclad", "--peer", "162.159.192.1:2408",
+                "--noize", "gfw", "--fragment",
+            ],
+        )
+
+        cmd_m = self.mgr.build_aether_command(s_masque)
+        self.assertIn("--masque", cmd_m)
+        self.assertIn("-4", cmd_m)
+        self.assertIn("--h3", cmd_m)
+        self.assertIn("--scan", cmd_m)
+        self.assertIn("verified", cmd_m)
+        self.assertNotIn("--peer", cmd_m)
+        self.assertNotIn("--endpoint", cmd_m)
+        self.assertNotIn("--fragment", cmd_m)
+
+        cmd_wg = self.mgr.build_aether_command(s_wg)
+        self.assertIn("--wg", cmd_wg)
+        self.assertNotIn("--h3", cmd_wg)
+        self.assertNotIn("--h2", cmd_wg)
+
+        bridge = self.mgr.generate_aether_bridge_singbox_config(aether_port=10818, routing_mode="bypass_iran")
+        proxy_ob = bridge["outbounds"][0]
+        self.assertEqual(proxy_ob, {"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": 10818})
+        in_ports = {ib["listen_port"] for ib in bridge["inbounds"]}
+        self.assertEqual(in_ports, {10808, 10809})
+        self.assertTrue(any(r.get("domain_suffix") == [".ir"] for r in bridge["route"]["rules"]))
+
+    def test_xray_mux_and_udp_noise_settings(self):
+        ws_srv = subscription.parse_vless("vless://uid@1.2.3.4:443?security=tls&type=ws&path=/ws&sni=cdn.example.com#WS")
+        vis_srv = subscription.parse_vless(
+            "vless://uid@1.2.3.4:443?security=reality&flow=xtls-rprx-vision&pbk=PUB&sid=ab&sni=ex.com#Vis"
+        )
+
+        # Mux enabled on WS, skipped on Vision flow
+        cfg_ws_mux = self.mgr.generate_xray_config(ws_srv, enable_mux=True)
+        self.assertEqual(cfg_ws_mux["outbounds"][0]["mux"]["enabled"], True)
+        self.assertEqual(cfg_ws_mux["outbounds"][0]["mux"]["xudpProxyUDP443"], "reject")
+
+        cfg_vis_mux = self.mgr.generate_xray_config(vis_srv, enable_mux=True)
+        self.assertNotIn("mux", cfg_vis_mux["outbounds"][0])
+
+        # Noise alone creates 'noise' freedom outbound + dialerProxy='noise'
+        cfg_noise = self.mgr.generate_xray_config(ws_srv, enable_noise=True)
+        self.assertEqual(cfg_noise["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"], "noise")
+        noise_ob = next(o for o in cfg_noise["outbounds"] if o.get("tag") == "noise")
+        self.assertEqual(noise_ob["settings"]["noises"][0]["type"], "rand")
+
+        # Noise + Fragment embeds 'noises' inside 'fragment' outbound
+        cfg_both = self.mgr.generate_xray_config(ws_srv, enable_fragment=True, enable_noise=True)
+        self.assertEqual(cfg_both["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"], "fragment")
+        frag_ob = next(o for o in cfg_both["outbounds"] if o.get("tag") == "fragment")
+        self.assertIn("fragment", frag_ob["settings"])
+        self.assertIn("noises", frag_ob["settings"])
+        self.assertFalse(any(o.get("tag") == "noise" for o in cfg_both["outbounds"]))
+
+    def test_fragment_presets_and_xray_config_override(self):
+        self.assertEqual(
+            subscription.resolve_fragment_config({"fragment_preset": "standard"}),
+            {"packets": "tlshello", "length": "100-200", "interval": "10-20"},
+        )
+        self.assertEqual(
+            subscription.resolve_fragment_config({"fragment_preset": "aggressive"}),
+            {"packets": "tlshello", "length": "10-20", "interval": "10-20"},
+        )
+        self.assertEqual(
+            subscription.resolve_fragment_config({"fragment_preset": "extreme"}),
+            {"packets": "1-3", "length": "10-20", "interval": "5-10"},
+        )
+        self.assertEqual(
+            subscription.resolve_fragment_config({
+                "fragment_preset": "custom",
+                "fragment_packets": "1-5",
+                "fragment_length": "20-40",
+                "fragment_interval": "5-15",
+            }),
+            {"packets": "1-5", "length": "20-40", "interval": "5-15"},
+        )
+        self.assertEqual(
+            subscription.resolve_fragment_config({"fragment_preset": "nonexistent"}),
+            {"packets": "tlshello", "length": "100-200", "interval": "10-20"},
+        )
+
+        srv = subscription.parse_vless("vless://uid@1.2.3.4:443?security=tls&type=ws&path=/ws&sni=cdn.example.com#WS")
+        frag_cfg = subscription.resolve_fragment_config({"fragment_preset": "extreme"})
+        cfg = self.mgr.generate_xray_config(srv, enable_fragment=True, fragment_config=frag_cfg)
+        frag_ob = next(o for o in cfg["outbounds"] if o.get("tag") == "fragment")
+        self.assertEqual(
+            frag_ob["settings"]["fragment"],
+            {"packets": "1-3", "length": "10-20", "interval": "5-10"},
+        )
+
+    def test_raw_xray_json_passthrough_preserves_fragment_and_routing(self):
+        raw_xray = {
+            "remarks": "Shutdown-Custom",
+            "inbounds": [{"tag": "old-socks", "port": 10808, "listen": "127.0.0.1", "protocol": "socks"}],
+            "outbounds": [
+                {
+                    "tag": "proxy",
+                    "protocol": "vless",
+                    "settings": {"address": "203.0.113.10", "port": 8443, "id": "abc", "encryption": "none"},
+                    "streamSettings": {"network": "tcp", "security": "tls", "sockopt": {"dialerProxy": "frag"}},
+                },
+                {
+                    "tag": "frag",
+                    "protocol": "freedom",
+                    "settings": {"fragment": {"packets": "1-3", "length": "5-10", "interval": "5"}},
+                },
+            ],
+            "routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "ip": ["geoip:ir"], "outboundTag": "direct"}]},
+        }
+        parsed = subscription.parse_raw_text(json.dumps(raw_xray))
+        self.assertEqual(len(parsed), 1)
+        srv = parsed[0]
+        self.assertEqual(srv["type"], "xray_json")
+        self.assertEqual(srv["tag"], "Shutdown-Custom")
+        self.assertEqual(srv["server"], "203.0.113.10")
+        self.assertEqual(srv["server_port"], 8443)
+
+        prepared = self.mgr.prepare_raw_xray_config(srv)
+        in_ports = [ib["port"] for ib in prepared["inbounds"]]
+        self.assertEqual(in_ports, [10808, 10809])
+        self.assertEqual(prepared["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"], "frag")
+        self.assertEqual(prepared["outbounds"][1]["settings"]["fragment"]["packets"], "1-3")
+        self.assertEqual(prepared["routing"]["domainStrategy"], "AsIs")
+        # Original raw_config not mutated
+        self.assertEqual(len(srv["raw_config"]["inbounds"]), 1)
+
+        with self.assertRaises(ValueError):
+            self.mgr.prepare_raw_xray_config({"type": "xray_json", "raw_config": {}})
+
+    def test_patten_db_sync_fresh_and_existing_schema(self):
+        import sqlite3
+
+        vless_srv = subscription.parse_vless(
+            "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443"
+            "?encryption=none&flow=xtls-rprx-vision&security=reality"
+            "&sni=example.com&fp=chrome&pbk=PUBKEY&sid=abcd&spx=%2F&alpn=h2,http/1.1#NL-Reality"
+        )
+        vmess_srv = subscription.parse_vless(
+            "vless://22222222-2222-2222-2222-222222222222@5.6.7.8:443"
+            "?security=tls&type=ws&path=%2Fws&host=cdn.example.com&sni=cdn.example.com"
+            "&cipherSuites=TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256#WS-CS"
+        )
+        vmess_srv["type"] = "vmess"
+        vmess_srv["alter_id"] = 2
+        vmess_srv["security"] = "aes-128-gcm"
+        trojan_srv = subscription.parse_trojan("trojan://secret@9.9.9.9:443?sni=t.example.com#Tr")
+        ss_srv = subscription.parse_ss("ss://YWVzLTEyOC1nY206cGFzcw==@8.8.8.8:8388#SS")
+        hy2_srv = subscription.parse_hysteria2("hysteria2://hy2pw@7.7.7.7:443?sni=h.example.com&obfs=salamander&obfs-password=opw&mport=20000-30000#Hy2")
+        tuic_srv = subscription.parse_tuic("tuic://33333333-3333-3333-3333-333333333333:tpw@6.6.6.6:443?sni=u.example.com&alpn=h3#Tuic")
+        aether_srv = subscription.create_aether_server(mode="masque", scan="balanced")
+        raw_xray = subscription.parse_raw_text(json.dumps({
+            "remarks": "RawShutdown",
+            "outbounds": [{"protocol": "freedom", "tag": "direct"}],
+        }))[0]
+
+        payload = {
+            "subscriptions": [
+                {
+                    "id": "sub_1",
+                    "name": "Main Sub",
+                    "url": "https://example.com/sub",
+                    "enabled": True,
+                    "servers": [vless_srv, vmess_srv, trojan_srv, ss_srv, hy2_srv, tuic_srv, raw_xray],
+                },
+                {
+                    "id": "aether_emergency",
+                    "name": "Aether Emergency",
+                    "url": "aether://masque?scan=balanced",
+                    "enabled": True,
+                    "servers": [aether_srv],
+                },
+            ]
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, count, msg = patten_sync.sync_to_patten_db(tmp, payload)
+            self.assertTrue(ok, msg)
+            self.assertEqual(count, 7)  # aether skipped cleanly
+
+            gui_dir = os.path.join(tmp, "guiConfigs")
+            db_path = os.path.join(gui_dir, "guiNDB.db")
+            self.assertTrue(os.path.isfile(db_path))
+
+            conn = sqlite3.connect(db_path)
+            conn.row_factory = sqlite3.Row
+            subs = conn.execute("SELECT * FROM SubItem").fetchall()
+            self.assertEqual(len(subs), 1)
+            self.assertEqual(subs[0]["Remarks"], "Main Sub")
+
+            profs = {r["Remarks"]: dict(r) for r in conn.execute("SELECT * FROM ProfileItem").fetchall()}
+            self.assertEqual(len(profs), 7)
+
+            # VLESS + Reality
+            p_vless = profs["NL-Reality"]
+            self.assertEqual(p_vless["ConfigType"], 5)
+            self.assertEqual(p_vless["Password"], "11111111-1111-1111-1111-111111111111")
+            self.assertEqual(p_vless["StreamSecurity"], "reality")
+            self.assertEqual(p_vless["PublicKey"], "PUBKEY")
+            self.assertEqual(p_vless["Sni"], "example.com")
+            self.assertEqual(p_vless["Alpn"], "h2,http/1.1")
+            self.assertEqual(json.loads(p_vless["ProtoExtra"])["Flow"], "xtls-rprx-vision")
+
+            # VMess + WS
+            p_vmess = profs["WS-CS"]
+            self.assertEqual(p_vmess["ConfigType"], 1)
+            self.assertEqual(p_vmess["Network"], "ws")
+            self.assertEqual(json.loads(p_vmess["TransportExtra"])["Path"], "/ws")
+            self.assertEqual(json.loads(p_vmess["ProtoExtra"])["VmessSecurity"], "aes-128-gcm")
+
+            # Trojan, SS, Hy2, TUIC
+            self.assertEqual(profs["Tr"]["ConfigType"], 6)
+            self.assertEqual(profs["SS"]["ConfigType"], 3)
+            self.assertEqual(profs["Hy2"]["ConfigType"], 7)
+            self.assertEqual(json.loads(profs["Hy2"]["ProtoExtra"])["SalamanderPass"], "opw")
+            self.assertEqual(profs["Tuic"]["ConfigType"], 8)
+            self.assertEqual(profs["Tuic"]["Username"], "33333333-3333-3333-3333-333333333333")
+
+            # Raw Xray JSON custom file written
+            p_raw = profs["RawShutdown"]
+            self.assertEqual(p_raw["ConfigType"], 2)
+            self.assertEqual(p_raw["CoreType"], 2)
+            self.assertTrue(os.path.isfile(os.path.join(gui_dir, p_raw["Address"])))
+
+            # Simulate existing PattN DB with extra CipherSuites column + manual user profile
+            conn.execute("ALTER TABLE ProfileItem ADD COLUMN CipherSuites TEXT")
+            conn.execute(
+                "INSERT INTO ProfileItem (IndexId, ConfigType, Remarks, Address, Port) "
+                "VALUES ('user_manual_1', 5, 'MyManualNode', '10.0.0.1', 443)"
+            )
+            conn.commit()
+            conn.close()
+
+            # Re-sync with fewer servers: stale anita_srv_* removed, manual preserved, CipherSuites written
+            payload2 = {
+                "subscriptions": [
+                    {
+                        "id": "sub_1",
+                        "name": "Main Sub",
+                        "url": "https://example.com/sub",
+                        "enabled": True,
+                        "servers": [vmess_srv],
+                    }
+                ]
+            }
+            ok2, count2, msg2 = patten_sync.sync_to_patten_db(tmp, payload2)
+            self.assertTrue(ok2, msg2)
+            self.assertEqual(count2, 1)
+
+            conn2 = sqlite3.connect(db_path)
+            conn2.row_factory = sqlite3.Row
+            profs2 = {r["Remarks"]: dict(r) for r in conn2.execute("SELECT * FROM ProfileItem").fetchall()}
+            conn2.close()
+            self.assertEqual(set(profs2.keys()), {"MyManualNode", "WS-CS"})
+            self.assertEqual(profs2["MyManualNode"]["IndexId"], "user_manual_1")
+            self.assertEqual(profs2["WS-CS"]["CipherSuites"], "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256")
+
 
 class TestPingHelpers(unittest.TestCase):
     def test_empty_host_and_unique_keys_and_udp_skip(self):
@@ -419,10 +719,14 @@ class TestPingHelpers(unittest.TestCase):
 
         s1 = {"sub_id": "a", "tag": "Same", "type": "hysteria2", "server": "1.2.3.4", "server_port": 443}
         s2 = {"sub_id": "b", "tag": "Same", "type": "tuic", "server": "5.6.7.8", "server_port": 443}
+        s3 = {"sub_id": "c", "tag": "Aether", "type": "aether", "server": "cloudflare-warp", "server_port": 443}
+        s4 = {"sub_id": "d", "tag": "RawXray", "type": "xray_json", "server": "custom-xray", "server_port": 443}
         self.assertNotEqual(ping.get_server_key(s1), ping.get_server_key(s2))
-        results = ping.ping_servers([s1, s2])
+        results = ping.ping_servers([s1, s2, s3, s4])
         self.assertEqual(results[ping.get_server_key(s1)], -1)
         self.assertEqual(results[ping.get_server_key(s2)], -1)
+        self.assertEqual(results[ping.get_server_key(s3)], -1)
+        self.assertEqual(results[ping.get_server_key(s4)], -1)
 
 
 class TestUpdaterPathsAndI18n(unittest.TestCase):

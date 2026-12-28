@@ -9,7 +9,7 @@ import customtkinter as ctk
 
 from core.i18n import tr
 from core.paths import get_data_dir
-from core.subscription import save_servers
+from core.subscription import AETHER_SCAN_MODES, create_aether_server, save_servers
 from core.version import CURRENT_VERSION
 from ui.theme import (
     ACCENT_GREEN,
@@ -35,9 +35,12 @@ class SettingsToolsMixin:
     """Routing, Components & Updates, and Tools tabs."""
 
     def setup_routing_tab(self):
+        scroll = ctk.CTkScrollableFrame(self.tab_routing, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=0, pady=0)
+
         # Card 1: Traffic Routing Mode
         routing_card = ctk.CTkFrame(
-            self.tab_routing,
+            scroll,
             fg_color=BG_DARK,
             corner_radius=12,
             border_width=1,
@@ -72,13 +75,13 @@ class SettingsToolsMixin:
 
         # Card 2: Tunnel & Anti-Censorship
         tunnel_card = ctk.CTkFrame(
-            self.tab_routing,
+            scroll,
             fg_color=BG_DARK,
             corner_radius=12,
             border_width=1,
             border_color=BORDER_SUBTLE,
         )
-        tunnel_card.pack(fill="x", padx=2, pady=(0, 10))
+        tunnel_card.pack(fill="x", padx=2, pady=(0, 12))
 
         ctk.CTkLabel(
             tunnel_card,
@@ -112,7 +115,278 @@ class SettingsToolsMixin:
             button_color=TEXT_PRIMARY,
             button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_routing_settings,
-        ).pack(anchor="w", padx=18, pady=(6, 16))
+        ).pack(anchor="w", padx=18, pady=(6, 8))
+
+        self._frag_preset_map = {
+            tr("frag_preset_standard"): "standard",
+            tr("frag_preset_aggressive"): "aggressive",
+            tr("frag_preset_extreme"): "extreme",
+            tr("frag_preset_custom"): "custom",
+        }
+        self._frag_preset_rev = {v: k for k, v in self._frag_preset_map.items()}
+        cur_preset = str(self.settings.get("fragment_preset") or "standard").lower()
+        if cur_preset not in self._frag_preset_rev:
+            cur_preset = "standard"
+
+        preset_row = ctk.CTkFrame(tunnel_card, fg_color="transparent")
+        preset_row.pack(fill="x", padx=18, pady=(0, 8))
+        ctk.CTkLabel(
+            preset_row,
+            text=tr("routing_fragment_preset_lbl"),
+            font=ui_font(12),
+            text_color=TEXT_SECONDARY,
+        ).pack(side="left", padx=(0, 10))
+        self.frag_preset_var = ctk.StringVar(value=self._frag_preset_rev[cur_preset])
+        self.frag_preset_menu = ctk.CTkOptionMenu(
+            preset_row,
+            values=list(self._frag_preset_map.keys()),
+            variable=self.frag_preset_var,
+            font=ui_font(12),
+            fg_color=SURFACE_ELEVATED,
+            button_color=BORDER_HOVER,
+            button_hover_color=SURFACE_HOVER,
+            dropdown_fg_color=SURFACE_ELEVATED,
+            text_color=TEXT_PRIMARY,
+            command=self._on_fragment_preset_change,
+        )
+        self.frag_preset_menu.pack(side="left", fill="x", expand=True)
+
+        self.frag_custom_row = ctk.CTkFrame(tunnel_card, fg_color="transparent")
+        self.frag_packets_var = ctk.StringVar(value=str(self.settings.get("fragment_packets") or "tlshello"))
+        self.frag_length_var = ctk.StringVar(value=str(self.settings.get("fragment_length") or "100-200"))
+        self.frag_interval_var = ctk.StringVar(value=str(self.settings.get("fragment_interval") or "10-20"))
+
+        for lbl_key, var, pad_r in (
+            ("frag_packets_lbl", self.frag_packets_var, 8),
+            ("frag_length_lbl", self.frag_length_var, 8),
+            ("frag_interval_lbl", self.frag_interval_var, 0),
+        ):
+            col = ctk.CTkFrame(self.frag_custom_row, fg_color="transparent")
+            col.pack(side="left", fill="x", expand=True, padx=(0, pad_r))
+            ctk.CTkLabel(
+                col,
+                text=tr(lbl_key),
+                font=ui_font(11),
+                text_color=TEXT_MUTED,
+                anchor="w",
+            ).pack(fill="x", pady=(0, 2))
+            entry = ctk.CTkEntry(
+                col,
+                textvariable=var,
+                height=32,
+                font=mono_font(11),
+                fg_color=SURFACE_ELEVATED,
+                border_color=BORDER_SUBTLE,
+                text_color=TEXT_PRIMARY,
+            )
+            entry.pack(fill="x")
+            entry.bind("<FocusOut>", lambda _e: self._save_routing_settings())
+            entry.bind("<Return>", lambda _e: self._save_routing_settings())
+
+        if cur_preset == "custom":
+            self.frag_custom_row.pack(fill="x", padx=18, pady=(0, 8))
+
+        self.mux_var = ctk.BooleanVar(value=bool(self.settings.get("enable_mux", False)))
+        ctk.CTkSwitch(
+            tunnel_card,
+            text=tr("routing_mux_toggle"),
+            variable=self.mux_var,
+            font=ui_font(12),
+            text_color=TEXT_PRIMARY,
+            progress_color=ACCENT_YELLOW,
+            button_color=TEXT_PRIMARY,
+            button_hover_color=ACCENT_YELLOW_HOVER,
+            command=self._save_routing_settings,
+        ).pack(anchor="w", padx=18, pady=(6, 6))
+
+        self.noise_var = ctk.BooleanVar(value=bool(self.settings.get("enable_noise", False)))
+        ctk.CTkSwitch(
+            tunnel_card,
+            text=tr("routing_noise_toggle"),
+            variable=self.noise_var,
+            font=ui_font(12),
+            text_color=TEXT_PRIMARY,
+            progress_color=ACCENT_YELLOW,
+            button_color=TEXT_PRIMARY,
+            button_hover_color=ACCENT_YELLOW_HOVER,
+            command=self._save_routing_settings,
+        ).pack(anchor="w", padx=18, pady=(4, 14))
+
+        # Card 3: Aether Emergency Core (Cloudflare WARP / MASQUE)
+        aether_card = ctk.CTkFrame(
+            scroll,
+            fg_color=BG_DARK,
+            corner_radius=12,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        aether_card.pack(fill="x", padx=2, pady=(0, 10))
+
+        ctk.CTkLabel(
+            aether_card,
+            text=tr("aether_card_title"),
+            font=ui_font(14, "bold"),
+            text_color=ACCENT_YELLOW,
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(14, 4))
+        ctk.CTkLabel(
+            aether_card,
+            text=tr("aether_card_desc"),
+            font=ui_font(11),
+            text_color=TEXT_MUTED,
+            wraplength=600,
+            justify=self._justify(),
+            anchor=self._anchor(),
+        ).pack(fill="x", padx=16, pady=(0, 12))
+
+        self._aether_mode_map = {
+            tr("aether_mode_masque"): "masque",
+            tr("aether_mode_gool"): "gool",
+            tr("aether_mode_mim"): "mim",
+            tr("aether_mode_wg"): "wg",
+        }
+        self._aether_mode_rev = {v: k for k, v in self._aether_mode_map.items()}
+        cur_aether_mode = str(self.settings.get("aether_mode") or "masque").lower()
+        if cur_aether_mode not in self._aether_mode_rev:
+            cur_aether_mode = "masque"
+        cur_aether_scan = str(self.settings.get("aether_scan") or "balanced").lower()
+        if cur_aether_scan not in AETHER_SCAN_MODES:
+            cur_aether_scan = "balanced"
+
+        opts_row = ctk.CTkFrame(aether_card, fg_color="transparent")
+        opts_row.pack(fill="x", padx=16, pady=(0, 12))
+
+        mode_col = ctk.CTkFrame(opts_row, fg_color="transparent")
+        mode_col.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkLabel(
+            mode_col,
+            text=tr("aether_mode_lbl"),
+            font=ui_font(11),
+            text_color=TEXT_SECONDARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+        self.aether_mode_var = ctk.StringVar(value=self._aether_mode_rev[cur_aether_mode])
+        ctk.CTkOptionMenu(
+            mode_col,
+            values=list(self._aether_mode_map.keys()),
+            variable=self.aether_mode_var,
+            font=ui_font(12),
+            fg_color=SURFACE_ELEVATED,
+            button_color=BORDER_HOVER,
+            button_hover_color=SURFACE_HOVER,
+            dropdown_fg_color=SURFACE_ELEVATED,
+            text_color=TEXT_PRIMARY,
+            command=lambda _v: self._save_routing_settings(),
+        ).pack(fill="x")
+
+        scan_col = ctk.CTkFrame(opts_row, fg_color="transparent")
+        scan_col.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(
+            scan_col,
+            text=tr("aether_scan_lbl"),
+            font=ui_font(11),
+            text_color=TEXT_SECONDARY,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+        self.aether_scan_var = ctk.StringVar(value=cur_aether_scan)
+        ctk.CTkOptionMenu(
+            scan_col,
+            values=list(AETHER_SCAN_MODES),
+            variable=self.aether_scan_var,
+            font=ui_font(12),
+            fg_color=SURFACE_ELEVATED,
+            button_color=BORDER_HOVER,
+            button_hover_color=SURFACE_HOVER,
+            dropdown_fg_color=SURFACE_ELEVATED,
+            text_color=TEXT_PRIMARY,
+            command=lambda _v: self._save_routing_settings(),
+        ).pack(fill="x")
+
+        aether_btns = ctk.CTkFrame(aether_card, fg_color="transparent")
+        aether_btns.pack(fill="x", padx=16, pady=(0, 14))
+
+        ctk.CTkButton(
+            aether_btns,
+            text=tr("btn_connect_aether"),
+            height=38,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=ACCENT_YELLOW,
+            hover_color=ACCENT_YELLOW_HOVER,
+            text_color=TEXT_DARK,
+            command=self._connect_aether_action,
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        ctk.CTkButton(
+            aether_btns,
+            text=tr("btn_save_aether"),
+            height=38,
+            corner_radius=10,
+            font=ui_font(12, "bold"),
+            fg_color=SURFACE_ELEVATED,
+            hover_color=SURFACE_HOVER,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=self._save_aether_server_action,
+        ).pack(side="left", fill="x", expand=True)
+
+    def _on_fragment_preset_change(self, _choice=None):
+        preset = self._frag_preset_map.get(self.frag_preset_var.get(), "standard")
+        if hasattr(self, "frag_custom_row") and self.frag_custom_row.winfo_exists():
+            if preset == "custom":
+                self.frag_custom_row.pack(fill="x", padx=18, pady=(0, 12))
+            else:
+                self.frag_custom_row.pack_forget()
+        self._save_routing_settings()
+
+    def _selected_aether_params(self):
+        mode = self._aether_mode_map.get(self.aether_mode_var.get(), "masque") if hasattr(self, "aether_mode_var") else self.settings.get("aether_mode", "masque")
+        scan = self.aether_scan_var.get() if hasattr(self, "aether_scan_var") else self.settings.get("aether_scan", "balanced")
+        return mode, scan
+
+    def _connect_aether_action(self):
+        self._save_routing_settings()
+        mode, scan = self._selected_aether_params()
+        srv = create_aether_server(mode=mode, scan=scan)
+        self.toggle_connection(explicit_server=srv)
+
+    def _save_aether_server_action(self):
+        self._save_routing_settings()
+        mode, scan = self._selected_aether_params()
+        srv = create_aether_server(mode=mode, scan=scan)
+        subs = list(self.data.get("subscriptions") or [])
+        aether_sub = next((s for s in subs if isinstance(s, dict) and s.get("id") == "aether_emergency"), None)
+        if aether_sub is None:
+            aether_sub = {
+                "id": "aether_emergency",
+                "name": "Aether Emergency",
+                "url": f"aether://{mode}?scan={scan}",
+                "servers": [srv],
+                "updated_at": time.strftime("%Y-%m-%d %H:%M"),
+                "enabled": True,
+            }
+            subs.append(aether_sub)
+        else:
+            existing = list(aether_sub.get("servers") or [])
+            replaced = False
+            for idx, item in enumerate(existing):
+                if isinstance(item, dict) and item.get("tag") == srv["tag"]:
+                    existing[idx] = srv
+                    replaced = True
+                    break
+            if not replaced:
+                existing.append(srv)
+            aether_sub["servers"] = existing
+            aether_sub["url"] = f"aether://{mode}?scan={scan}"
+            aether_sub["updated_at"] = time.strftime("%Y-%m-%d %H:%M")
+            aether_sub["enabled"] = True
+
+        self.data["subscriptions"] = subs
+        save_servers(self.data.get("url", ""), self.data.get("servers", []), subscriptions=subs)
+        if hasattr(self, "refresh_all_server_views"):
+            self.refresh_all_server_views()
+        messagebox.showinfo(tr("dialog_aether_saved_title"), tr("dialog_aether_saved_msg", tag=srv["tag"]))
 
     def _save_routing_settings(self):
         updates = {
@@ -120,6 +394,22 @@ class SettingsToolsMixin:
             "tunnel_mode": "tun" if self.tun_mode_var.get() else "proxy",
             "enable_fragment": self.fragment_var.get(),
         }
+        if hasattr(self, "frag_preset_var") and hasattr(self, "_frag_preset_map"):
+            updates["fragment_preset"] = self._frag_preset_map.get(self.frag_preset_var.get(), "standard")
+        if hasattr(self, "frag_packets_var"):
+            updates["fragment_packets"] = self.frag_packets_var.get().strip() or "tlshello"
+        if hasattr(self, "frag_length_var"):
+            updates["fragment_length"] = self.frag_length_var.get().strip() or "100-200"
+        if hasattr(self, "frag_interval_var"):
+            updates["fragment_interval"] = self.frag_interval_var.get().strip() or "10-20"
+        if hasattr(self, "aether_mode_var") and hasattr(self, "_aether_mode_map"):
+            updates["aether_mode"] = self._aether_mode_map.get(self.aether_mode_var.get(), "masque")
+        if hasattr(self, "aether_scan_var"):
+            updates["aether_scan"] = self.aether_scan_var.get().strip().lower() or "balanced"
+        if hasattr(self, "mux_var"):
+            updates["enable_mux"] = bool(self.mux_var.get())
+        if hasattr(self, "noise_var"):
+            updates["enable_noise"] = bool(self.noise_var.get())
         self.settings.update(updates)
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings=updates)
 
@@ -444,7 +734,7 @@ class SettingsToolsMixin:
         ).pack(fill="x", padx=16, pady=(0, 16))
 
     def launch_v2rayn_gui(self):
-        ok, msg = self.vpn.launch_advanced_patten()
+        ok, msg = self.vpn.launch_advanced_patten(data=self.data)
         if not ok:
             messagebox.showerror(tr("dialog_launch_error_title"), msg)
 

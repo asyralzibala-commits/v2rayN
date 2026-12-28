@@ -1,4 +1,5 @@
 import atexit
+import copy
 import ctypes
 import ipaddress
 import json
@@ -17,6 +18,7 @@ except ImportError:
 
 from core.admin import is_admin
 from core.paths import get_bin_path, get_data_dir, get_patten_bin_dir
+from core.patten_sync import sync_to_patten_db
 
 # WinINet Constants for applying proxy settings immediately
 INTERNET_OPTION_SETTINGS_CHANGED = 39
@@ -206,11 +208,14 @@ class VPNManager:
     def __init__(self, register_atexit: bool = True):
         self._lock = threading.Lock()
         self.xray_proc = None
+        self.aether_proc = None
         self.tun_proc = None
         self.proxy_log_fh = None
+        self.aether_log_fh = None
         self.tun_log_fh = None
         self.data_dir = get_data_dir()
         self.xray_log = os.path.join(self.data_dir, "xray.log")
+        self.aether_log = os.path.join(self.data_dir, "aether.log")
         self.tun_log = os.path.join(self.data_dir, "tun.log")
         self.xray_config = os.path.join(self.data_dir, "xray_config.json")
         self.singbox_proxy_config = os.path.join(self.data_dir, "singbox_proxy_config.json")
@@ -224,15 +229,17 @@ class VPNManager:
             atexit.register(self._atexit_cleanup)
 
     def _atexit_cleanup(self):
-        if self.xray_proc or self.tun_proc or self._proxy_enabled_by_us:
+        if self.xray_proc or self.aether_proc or self.tun_proc or self._proxy_enabled_by_us:
             try:
                 self.stop()
             except Exception:
                 pass
 
     def is_running(self):
-        """Checks if either proxy core is alive."""
+        """Checks if any proxy core is alive."""
         if self.xray_proc and self.xray_proc.poll() is None:
+            return True
+        if self.aether_proc and self.aether_proc.poll() is None:
             return True
         if self.tun_proc and self.tun_proc.poll() is None:
             return True
@@ -241,7 +248,7 @@ class VPNManager:
     def get_last_error_log(self, max_lines: int = 6) -> str:
         """Returns the last non-empty lines from active core/TUN logs for diagnostics."""
         chunks = []
-        for label, path in (("Core", self.xray_log), ("TUN", self.tun_log)):
+        for label, path in (("Core", self.xray_log), ("Aether", self.aether_log), ("TUN", self.tun_log)):
             if not os.path.exists(path):
                 continue
             try:
@@ -379,8 +386,16 @@ class VPNManager:
 
         return stream_settings, net_type
 
-    def generate_xray_config(self, server: dict, routing_mode: str = "global", enable_fragment: bool = False):
-        """Generates a modern Xray configuration honoring all transports, TLS/Reality, PattN cipherSuites & optional fragment."""
+    def generate_xray_config(
+        self,
+        server: dict,
+        routing_mode: str = "global",
+        enable_fragment: bool = False,
+        fragment_config: dict = None,
+        enable_mux: bool = False,
+        enable_noise: bool = False,
+    ):
+        """Generates a modern Xray configuration honoring all transports, TLS/Reality, PattN cipherSuites, fragment, mux & noise."""
         proto = str(server.get("type", "vless") or "vless").lower()
         stream_settings, net_type = self._build_xray_stream_settings(server, enable_fragment=enable_fragment)
         transport = server.get("transport") or {}
@@ -446,23 +461,57 @@ class VPNManager:
         else:
             raise ValueError(f"Unsupported protocol for Xray core: {proto}")
 
+        # Optional Mux (skip on VLESS with flow such as xtls-rprx-vision, which Xray rejects)
+        if enable_mux:
+            has_vless_flow = proto == "vless" and bool(str((outbound.get("settings") or {}).get("flow") or "").strip())
+            if not has_vless_flow:
+                outbound["mux"] = {
+                    "enabled": True,
+                    "concurrency": 8,
+                    "xudpConcurrency": 16,
+                    "xudpProxyUDP443": "reject",
+                }
+
         outbounds = [
             outbound,
             {"protocol": "freedom", "tag": "direct", "settings": {}},
             {"protocol": "blackhole", "tag": "block", "settings": {}},
         ]
 
+        noise_list = [{"type": "rand", "packet": "10-20", "delay": "10-16"}]
+
         if use_fragment:
+            fc = fragment_config if isinstance(fragment_config, dict) else {}
+            frag_packets = str(fc.get("packets") or "").strip() or "tlshello"
+            frag_length = str(fc.get("length") or "").strip() or "100-200"
+            frag_interval = str(fc.get("interval") or "").strip() or "10-20"
+            frag_settings = {
+                "fragment": {
+                    "packets": frag_packets,
+                    "length": frag_length,
+                    "interval": frag_interval,
+                }
+            }
+            if enable_noise:
+                frag_settings["noises"] = noise_list
             outbounds.append({
                 "protocol": "freedom",
                 "tag": "fragment",
-                "settings": {
-                    "fragment": {
-                        "packets": "tlshello",
-                        "length": "100-200",
-                        "interval": "10-20",
+                "settings": frag_settings,
+                "streamSettings": {
+                    "sockopt": {
+                        "tcpNoDelay": True,
+                        "mark": 255,
                     }
                 },
+            })
+        elif enable_noise and "streamSettings" in outbound:
+            outbound["streamSettings"].setdefault("sockopt", {})["dialerProxy"] = "noise"
+            outbound["streamSettings"]["sockopt"]["tcpNoDelay"] = True
+            outbounds.append({
+                "protocol": "freedom",
+                "tag": "noise",
+                "settings": {"noises": noise_list},
                 "streamSettings": {
                     "sockopt": {
                         "tcpNoDelay": True,
@@ -754,8 +803,128 @@ class VPNManager:
                 env["XRAY_LOCATION_ASSET"] = patten_bin
         return env
 
+    def prepare_raw_xray_config(self, server: dict) -> dict:
+        """Prepares a raw Xray JSON config, preserving outbounds/routing/fragment/noise and ensuring 10808/10809 inbounds."""
+        raw_cfg = server.get("raw_config")
+        if not isinstance(raw_cfg, dict) or not isinstance(raw_cfg.get("outbounds"), list):
+            raise ValueError("Invalid raw Xray JSON config: missing 'outbounds' list.")
+        cfg = copy.deepcopy(raw_cfg)
+        existing_inbounds = cfg.get("inbounds")
+        kept_inbounds = []
+        if isinstance(existing_inbounds, list):
+            for ib in existing_inbounds:
+                if not isinstance(ib, dict):
+                    continue
+                if ib.get("port") in (10808, 10809):
+                    continue
+                kept_inbounds.append(ib)
+        kept_inbounds.insert(0, {
+            "tag": "http-in",
+            "port": 10809,
+            "listen": "127.0.0.1",
+            "protocol": "http",
+            "settings": {"allowTransparent": False},
+        })
+        kept_inbounds.insert(0, {
+            "tag": "socks-in",
+            "port": 10808,
+            "listen": "127.0.0.1",
+            "protocol": "socks",
+            "settings": {"auth": "noauth", "udp": True},
+            "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
+        })
+        cfg["inbounds"] = kept_inbounds
+        if not isinstance(cfg.get("log"), dict):
+            cfg["log"] = {"loglevel": "warning"}
+        return cfg
+
+    def build_aether_command(
+        self,
+        server: dict,
+        bind_addr: str = "127.0.0.1:10818",
+        enable_fragment: bool = False,
+    ) -> list:
+        """Builds the verified CLI command line to launch Aether core locally."""
+        aether_bin = get_bin_path("aether.exe")
+        mode = str(server.get("aether_mode") or "masque").strip().lower()
+        if mode not in ("masque", "gool", "mim", "wg"):
+            mode = "masque"
+        cmd = [aether_bin, "--bind", bind_addr, f"--{mode}", "-4"]
+        if mode in ("masque", "gool", "mim"):
+            transport = str(server.get("aether_transport") or "h3").strip().lower()
+            cmd.append("--h2" if transport in ("h2", "http2") else "--h3")
+        scan = str(server.get("aether_scan") or "balanced").strip().lower()
+        if scan not in ("turbo", "balanced", "thorough", "verified", "ironclad"):
+            scan = "balanced"
+        cmd.extend(["--scan", scan])
+        endpoint = str(server.get("endpoint") or "").strip()
+        if endpoint:
+            cmd.extend(["--peer", endpoint])
+        noize = str(server.get("aether_noize") or "").strip().lower()
+        if noize:
+            cmd.extend(["--noize", noize])
+        if enable_fragment:
+            cmd.append("--fragment")
+        return cmd
+
+    def generate_aether_bridge_singbox_config(self, aether_port: int = 10818, routing_mode: str = "global") -> dict:
+        """Generates a Sing-box config bridging local 10808/10809 to Aether's SOCKS5 listener."""
+        rules = [{"action": "sniff"}]
+        dns_rules = []
+        if routing_mode in ("bypass_lan", "bypass_iran"):
+            rules.append({"ip_is_private": True, "outbound": "direct"})
+            if routing_mode == "bypass_iran":
+                rules.append({"domain_suffix": [".ir"], "outbound": "direct"})
+                dns_rules.append({"domain_suffix": [".ir"], "server": "dns-local"})
+
+        dns_cfg = {
+            "strategy": "ipv4_only",
+            "servers": [
+                {"tag": "dns-remote", "type": "tcp", "server": "1.1.1.1", "detour": "proxy"},
+                {"tag": "dns-local", "type": "local"},
+            ],
+            "final": "dns-remote",
+        }
+        if dns_rules:
+            dns_cfg["rules"] = dns_rules
+
+        return {
+            "log": {
+                "level": "warn",
+            },
+            "dns": dns_cfg,
+            "inbounds": [
+                {
+                    "type": "socks",
+                    "tag": "socks-in",
+                    "listen": "127.0.0.1",
+                    "listen_port": 10808,
+                },
+                {
+                    "type": "http",
+                    "tag": "http-in",
+                    "listen": "127.0.0.1",
+                    "listen_port": 10809,
+                },
+            ],
+            "outbounds": [
+                {
+                    "type": "socks",
+                    "tag": "proxy",
+                    "server": "127.0.0.1",
+                    "server_port": int(aether_port),
+                },
+                {"type": "direct", "tag": "direct"},
+            ],
+            "route": {
+                "default_domain_resolver": "dns-local",
+                "rules": rules,
+                "final": "proxy",
+            },
+        }
+
     def _clear_logs(self):
-        for path in (self.xray_log, self.tun_log):
+        for path in (self.xray_log, self.aether_log, self.tun_log):
             try:
                 with open(path, "w", encoding="utf-8") as f:
                     f.write("")
@@ -805,13 +974,27 @@ class VPNManager:
             self._terminate_proc(self.xray_proc)
             self.xray_proc = None
 
+        if self.aether_proc:
+            self._terminate_proc(self.aether_proc)
+            self.aether_proc = None
+
         self._close_handle("tun_log_fh")
         self._close_handle("proxy_log_fh")
+        self._close_handle("aether_log_fh")
         self._remove_runtime_configs()
         return True
 
-    def start(self, server: dict, mode: str = "tun", routing_mode: str = "global", enable_fragment: bool = False):
-        """Starts the appropriate proxy core (Xray or Sing-box) and optionally Sing-box TUN."""
+    def start(
+        self,
+        server: dict,
+        mode: str = "tun",
+        routing_mode: str = "global",
+        enable_fragment: bool = False,
+        fragment_config: dict = None,
+        enable_mux: bool = False,
+        enable_noise: bool = False,
+    ):
+        """Starts the appropriate proxy core (Xray, Sing-box, or Aether) and optionally Sing-box TUN."""
         with self._lock:
             self._stop_unlocked()
             self._clear_logs()
@@ -822,10 +1005,21 @@ class VPNManager:
             proto = str(server.get("type", "vless") or "vless").lower()
             if proto == "wireguard":
                 raise ValueError("WireGuard is not supported in Sing-box 1.13+ outbound schema.")
+            use_aether = proto == "aether"
+            use_raw_xray = proto == "xray_json"
             use_singbox_proxy = proto in SINGBOX_ONLY_PROTOCOLS
-            self.last_core_type = "sing-box" if use_singbox_proxy else "xray"
+            if use_aether:
+                self.last_core_type = "aether"
+            elif use_singbox_proxy:
+                self.last_core_type = "sing-box"
+            else:
+                self.last_core_type = "xray"
 
-            server_ips = _resolve_server_ips(server.get("server", "")) if mode == "tun" else []
+            server_ips = (
+                _resolve_server_ips(server.get("server", ""))
+                if mode == "tun" and not use_aether and not use_raw_xray
+                else []
+            )
 
             startupinfo = None
             if sys.platform == "win32":
@@ -834,7 +1028,62 @@ class VPNManager:
 
             core_env = self._build_core_env()
 
-            if use_singbox_proxy:
+            if use_aether:
+                aether_cmd = self.build_aether_command(
+                    server,
+                    bind_addr="127.0.0.1:10818",
+                    enable_fragment=enable_fragment,
+                )
+                aether_bin = aether_cmd[0]
+                if not os.path.isfile(aether_bin):
+                    raise FileNotFoundError(f"Aether core binary not found: {aether_bin}")
+                core_bin = get_bin_path("sing-box.exe")
+                if not os.path.isfile(core_bin):
+                    raise FileNotFoundError(f"Sing-box core binary not found: {core_bin}")
+
+                self.aether_log_fh = open(self.aether_log, "a", encoding="utf-8", errors="replace")
+                try:
+                    self.aether_proc = subprocess.Popen(
+                        aether_cmd,
+                        cwd=os.path.dirname(aether_bin),
+                        env=core_env,
+                        stdout=self.aether_log_fh,
+                        stderr=subprocess.STDOUT,
+                        startupinfo=startupinfo,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
+                except Exception:
+                    self._close_handle("aether_log_fh")
+                    raise
+
+                aether_ready = _wait_for_port("127.0.0.1", 10818, timeout=20.0, proc=self.aether_proc)
+                if not aether_ready:
+                    exited = self.aether_proc.poll() is not None
+                    details = self.get_last_error_log()
+                    msg = (
+                        "Aether core failed to start."
+                        if exited
+                        else "Aether core did not open SOCKS5 port 10818 in time."
+                    )
+                    if details:
+                        msg = f"{msg}\n\n{details}"
+                    self.last_error = msg
+                    self._stop_unlocked()
+                    raise RuntimeError(msg)
+
+                sb_cfg = self.generate_aether_bridge_singbox_config(aether_port=10818, routing_mode=routing_mode)
+                with open(self.singbox_proxy_config, "w", encoding="utf-8") as f:
+                    json.dump(sb_cfg, f, indent=2)
+                cmd = [core_bin, "run", "-c", self.singbox_proxy_config]
+            elif use_raw_xray:
+                xray_cfg = self.prepare_raw_xray_config(server)
+                with open(self.xray_config, "w", encoding="utf-8") as f:
+                    json.dump(xray_cfg, f, indent=2)
+                core_bin = get_bin_path("xray.exe")
+                if not os.path.isfile(core_bin):
+                    raise FileNotFoundError(f"Xray core binary not found: {core_bin}")
+                cmd = [core_bin, "run", "-config", self.xray_config]
+            elif use_singbox_proxy:
                 sb_cfg = self.generate_singbox_proxy_config(server, routing_mode=routing_mode)
                 with open(self.singbox_proxy_config, "w", encoding="utf-8") as f:
                     json.dump(sb_cfg, f, indent=2)
@@ -843,7 +1092,14 @@ class VPNManager:
                     raise FileNotFoundError(f"Sing-box core binary not found: {core_bin}")
                 cmd = [core_bin, "run", "-c", self.singbox_proxy_config]
             else:
-                xray_cfg = self.generate_xray_config(server, routing_mode=routing_mode, enable_fragment=enable_fragment)
+                xray_cfg = self.generate_xray_config(
+                    server,
+                    routing_mode=routing_mode,
+                    enable_fragment=enable_fragment,
+                    fragment_config=fragment_config,
+                    enable_mux=enable_mux,
+                    enable_noise=enable_noise,
+                )
                 with open(self.xray_config, "w", encoding="utf-8") as f:
                     json.dump(xray_cfg, f, indent=2)
                 core_bin = get_bin_path("xray.exe")
@@ -935,14 +1191,21 @@ class VPNManager:
         with self._lock:
             return self._stop_unlocked()
 
-    def launch_advanced_patten(self):
-        """Launches the full bundled PattN GUI application."""
+    def launch_advanced_patten(self, data: dict = None):
+        """Syncs Anita configs into PattN's guiNDB.db and launches the full bundled PattN GUI."""
         patten_bin = get_bin_path("PattN.exe")
         if os.path.isfile(patten_bin):
-            subprocess.Popen([patten_bin], cwd=os.path.dirname(patten_bin))
+            patten_dir = os.path.dirname(patten_bin)
+            if isinstance(data, dict):
+                ok_sync, count, sync_msg = sync_to_patten_db(patten_dir, data)
+                if not ok_sync:
+                    print(f"Warning: {sync_msg}")
+                else:
+                    print(f"PattN sync: {count} profile(s) synced.")
+            subprocess.Popen([patten_bin], cwd=patten_dir)
             return True, "PattN launched."
         return False, f"PattN.exe not found at {patten_bin}"
 
-    def launch_advanced_v2rayn(self):
+    def launch_advanced_v2rayn(self, data: dict = None):
         """Backward-compatible alias delegating to launch_advanced_patten."""
-        return self.launch_advanced_patten()
+        return self.launch_advanced_patten(data=data)

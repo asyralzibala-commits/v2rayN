@@ -3,6 +3,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 UDP_ONLY_PROTOCOLS = ("hysteria2", "tuic", "wireguard")
+SKIP_TCP_PING_PROTOCOLS = UDP_ONLY_PROTOCOLS + ("aether",)
 
 
 def get_server_key(server_dict: dict, idx: int = 0) -> str:
@@ -64,9 +65,11 @@ def ping_servers(servers: list) -> dict:
     def _worker(idx, server_dict):
         key = get_server_key(server_dict, idx)
         proto = str(server_dict.get("type") or "").lower()
-        if proto in UDP_ONLY_PROTOCOLS:
+        if proto in SKIP_TCP_PING_PROTOCOLS:
             return key, -1
-        host = server_dict.get("server", "")
+        host = str(server_dict.get("server") or "").strip()
+        if proto == "xray_json" and host in ("", "custom-xray"):
+            return key, -1
         port = server_dict.get("server_port", 443)
         ms = tcp_ping(host, port)
         return key, ms

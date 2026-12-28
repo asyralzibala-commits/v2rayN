@@ -23,6 +23,107 @@ from core.paths import get_data_dir
 DATA_FILE = os.path.join(get_data_dir(), "servers.json")
 _STORAGE_LOCK = threading.Lock()
 
+AETHER_MODES = ("masque", "gool", "mim", "wg")
+_AETHER_MODE_ALIASES = {
+    "masque": "masque",
+    "gool": "gool",
+    "wiw": "gool",
+    "mim": "mim",
+    "masque-in-masque": "mim",
+    "wg": "wg",
+    "wireguard": "wg",
+    "warp": "wg",
+}
+AETHER_SCAN_MODES = ("turbo", "balanced", "thorough", "verified", "ironclad")
+AETHER_NOIZE_PROFILES = ("off", "light", "firewall", "balanced", "gfw", "aggressive")
+FRAGMENT_PRESETS = {
+    "standard": {"packets": "tlshello", "length": "100-200", "interval": "10-20"},
+    "aggressive": {"packets": "tlshello", "length": "10-20", "interval": "10-20"},
+    "extreme": {"packets": "1-3", "length": "10-20", "interval": "5-10"},
+}
+
+
+def resolve_fragment_config(settings: dict = None) -> dict:
+    """Resolves TLS fragment parameters from preset or custom user settings."""
+    cfg = settings if isinstance(settings, dict) else {}
+    preset = str(cfg.get("fragment_preset") or "standard").strip().lower()
+    if preset in FRAGMENT_PRESETS:
+        return dict(FRAGMENT_PRESETS[preset])
+    default = FRAGMENT_PRESETS["standard"]
+    if preset == "custom":
+        packets = str(cfg.get("fragment_packets") or "").strip() or default["packets"]
+        length = str(cfg.get("fragment_length") or "").strip() or default["length"]
+        interval = str(cfg.get("fragment_interval") or "").strip() or default["interval"]
+        return {"packets": packets, "length": length, "interval": interval}
+    return dict(default)
+
+
+def create_aether_server(
+    mode: str = "masque",
+    scan: str = "balanced",
+    endpoint: str = "",
+    tag: str = "",
+    transport: str = "h3",
+    noize: str = "",
+) -> dict:
+    """Builds a normalized Aether (Cloudflare WARP / MASQUE / MiM / WireGuard) server entry."""
+    raw_mode = str(mode or "").strip().lower()
+    norm_mode = _AETHER_MODE_ALIASES.get(raw_mode, "masque")
+    norm_scan = str(scan or "").strip().lower()
+    if norm_scan not in AETHER_SCAN_MODES:
+        norm_scan = "balanced"
+    raw_tr = str(transport or "h3").strip().lower()
+    norm_transport = "h2" if raw_tr in ("h2", "http2") else "h3"
+    raw_noize = str(noize or "").strip().lower()
+    norm_noize = raw_noize if raw_noize in AETHER_NOIZE_PROFILES else ""
+    clean_ep = str(endpoint or "").strip()
+    display_tag = str(tag or "").strip() or f"Aether-{norm_mode.upper()} ({norm_scan})"
+    return {
+        "type": "aether",
+        "tag": display_tag,
+        "server": clean_ep or "cloudflare-warp",
+        "server_port": 443,
+        "aether_mode": norm_mode,
+        "aether_scan": norm_scan,
+        "aether_transport": norm_transport,
+        "aether_noize": norm_noize,
+        "endpoint": clean_ep,
+    }
+
+
+def parse_aether(url: str) -> dict:
+    """Parses aether:// URI links (e.g. aether://masque?scan=verified&h2=1#MyAether)."""
+    netloc, query_str, name = extract_netloc(url, "aether")
+    query = _parse_query_raw(query_str)
+
+    mode = _qget(query, "mode").strip().lower()
+    endpoint = _qget(query, "peer", "endpoint", "ep", "server").strip()
+    netloc_clean = netloc.strip()
+    if netloc_clean.lower() in _AETHER_MODE_ALIASES:
+        if not mode:
+            mode = _AETHER_MODE_ALIASES[netloc_clean.lower()]
+    elif netloc_clean:
+        if not endpoint:
+            endpoint = netloc_clean
+    if not mode:
+        mode = "masque"
+
+    scan = _qget(query, "scan", default="balanced").strip().lower()
+    transport = _qget(query, "transport").strip().lower()
+    if not transport and _is_truthy(_qget(query, "h2")):
+        transport = "h2"
+    noize = _qget(query, "noize").strip().lower()
+    srv = create_aether_server(
+        mode=mode,
+        scan=scan,
+        endpoint=endpoint,
+        tag=name,
+        transport=transport or "h3",
+        noize=noize,
+    )
+    srv["raw_uri"] = url.strip()
+    return srv
+
 
 def decode_base64(data: str) -> str:
     """Safely decodes standard or URL-safe base64 strings with loose padding."""
@@ -857,6 +958,65 @@ def _try_parse_singbox_json(text: str):
         return None
 
 
+def _extract_xray_display_endpoint(data: dict):
+    """Extracts (host, port) from the first proxy outbound in a raw Xray JSON config."""
+    outbounds = data.get("outbounds") or []
+    for ob in outbounds:
+        if not isinstance(ob, dict):
+            continue
+        proto = str(ob.get("protocol") or "").lower()
+        if not proto or proto in ("freedom", "blackhole", "dns", "loopback"):
+            continue
+        settings = ob.get("settings") or {}
+        if isinstance(settings, dict):
+            if settings.get("address"):
+                try:
+                    return str(settings["address"]).strip(), int(settings.get("port") or 443)
+                except (ValueError, TypeError):
+                    return str(settings["address"]).strip(), 443
+            vnext = settings.get("vnext")
+            if isinstance(vnext, list) and vnext and isinstance(vnext[0], dict) and vnext[0].get("address"):
+                try:
+                    return str(vnext[0]["address"]).strip(), int(vnext[0].get("port") or 443)
+                except (ValueError, TypeError):
+                    return str(vnext[0]["address"]).strip(), 443
+            servers = settings.get("servers")
+            if isinstance(servers, list) and servers and isinstance(servers[0], dict) and servers[0].get("address"):
+                try:
+                    return str(servers[0]["address"]).strip(), int(servers[0].get("port") or 443)
+                except (ValueError, TypeError):
+                    return str(servers[0]["address"]).strip(), 443
+    return "custom-xray", 443
+
+
+def _try_parse_raw_xray_json(text: str):
+    """Parses a full raw Xray JSON config (preserving fragment, dialerProxy, DNS, routing)."""
+    if not (text.startswith("{") and "outbounds" in text):
+        return None
+    try:
+        data = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw_outbounds = data.get("outbounds")
+    if not isinstance(raw_outbounds, list) or not raw_outbounds:
+        return None
+    if not any(isinstance(o, dict) and isinstance(o.get("protocol"), str) for o in raw_outbounds):
+        return None
+
+    host, port = _extract_xray_display_endpoint(data)
+    remarks = str(data.get("remarks") or "").strip()
+    tag = remarks or f"Xray-JSON-{host}"
+    return [{
+        "type": "xray_json",
+        "tag": tag,
+        "server": host,
+        "server_port": port,
+        "raw_config": data,
+    }]
+
+
 def parse_raw_text(raw_text: str):
     """Extracts all supported proxy links from raw or base64 text."""
     raw_text = (raw_text or "").lstrip("\ufeff").strip()
@@ -869,19 +1029,27 @@ def parse_raw_text(raw_text: str):
         if clash_servers:
             return clash_servers
 
-    # 2. Try Sing-box JSON
+    # 2. Try Sing-box JSON (ahead of raw Xray JSON so multi-outbound Sing-box subs stay split)
     sb_servers = _try_parse_singbox_json(raw_text)
     if sb_servers:
         return sb_servers
 
-    # 3. Try Base64 decoding
+    # 3. Try raw Xray JSON config passthrough
+    xray_servers = _try_parse_raw_xray_json(raw_text)
+    if xray_servers:
+        return xray_servers
+
+    # 4. Try Base64 decoding
     working_text = raw_text
     try:
         decoded = decode_base64(raw_text).lstrip("\ufeff").strip()
         if decoded and (
             any(
                 scheme in decoded.lower()
-                for scheme in ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "proxies:")
+                for scheme in (
+                    "vless://", "vmess://", "trojan://", "ss://",
+                    "hy2://", "hysteria2://", "tuic://", "aether://", "proxies:",
+                )
             )
             or (decoded.startswith("{") and "outbounds" in decoded)
         ):
@@ -898,7 +1066,11 @@ def parse_raw_text(raw_text: str):
     if sb_servers:
         return sb_servers
 
-    # 4. Parse line-by-line URI links
+    xray_servers = _try_parse_raw_xray_json(working_text)
+    if xray_servers:
+        return xray_servers
+
+    # 5. Parse line-by-line URI links
     servers = []
     for line in working_text.splitlines():
         line = line.lstrip("\ufeff").strip()
@@ -918,6 +1090,8 @@ def parse_raw_text(raw_text: str):
                 servers.append(parse_hysteria2(line))
             elif low.startswith("tuic://"):
                 servers.append(parse_tuic(line))
+            elif low.startswith("aether://"):
+                servers.append(parse_aether(line))
         except Exception as e:
             print(f"Skipping line: {e}")
             continue
@@ -1034,7 +1208,7 @@ def fetch_subscription(url_or_config: str):
 
     servers = parse_raw_text(content)
     if not servers:
-        return [], "No valid servers found. Supported: VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, Clash YAML, Sing-box JSON."
+        return [], "No valid servers found. Supported: VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, Aether, Clash YAML, Sing-box JSON, Xray JSON."
 
     return servers, ""
 
@@ -1083,6 +1257,14 @@ def _default_data():
             "tunnel_mode": "tun",
             "routing_mode": "global",
             "enable_fragment": False,
+            "enable_mux": False,
+            "enable_noise": False,
+            "fragment_preset": "standard",
+            "fragment_packets": "tlshello",
+            "fragment_length": "100-200",
+            "fragment_interval": "10-20",
+            "aether_mode": "masque",
+            "aether_scan": "balanced",
             "language": "fa",
         },
     }

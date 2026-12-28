@@ -23,7 +23,7 @@ from core.shapes import (
     render_squircle,
     render_starburst,
 )
-from core.subscription import load_servers, save_servers
+from core.subscription import load_servers, resolve_fragment_config, save_servers
 from core.updater import AutoUpdater
 from core.version import CURRENT_VERSION
 from core.vpn import VPNManager, cleanup_stale_system_proxy
@@ -639,6 +639,9 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
             mode = self.settings.get("tunnel_mode", "tun")
             routing_mode = self.settings.get("routing_mode", "global")
             enable_fragment = bool(self.settings.get("enable_fragment", False))
+            fragment_config = resolve_fragment_config(self.settings)
+            enable_mux = bool(self.settings.get("enable_mux", False))
+            enable_noise = bool(self.settings.get("enable_noise", False))
 
             candidates = []
             if explicit_server is not None:
@@ -665,7 +668,15 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
                 tag = srv.get("tag", "Server")
                 self.after(0, lambda t=tag: self._set_sub_status(tr("status_sub_connecting_to", tag=t)) if my_gen == self._conn_gen else None)
                 try:
-                    self.vpn.start(srv, mode=mode, routing_mode=routing_mode, enable_fragment=enable_fragment)
+                    self.vpn.start(
+                        srv,
+                        mode=mode,
+                        routing_mode=routing_mode,
+                        enable_fragment=enable_fragment,
+                        fragment_config=fragment_config,
+                        enable_mux=enable_mux,
+                        enable_noise=enable_noise,
+                    )
                     if my_cancel.is_set() or my_gen != self._conn_gen:
                         break
                     ok, is_slow = self._verify_connection(my_cancel)
