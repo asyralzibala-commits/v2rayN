@@ -1,6 +1,32 @@
 import customtkinter as ctk
 
-from ui.theme import BG_DARK, TEXT_DARK
+from ui.theme import BG_DARK, BORDER_GOLD_MUTED, BORDER_SUBTLE, TEXT_DARK
+
+
+def attach_focus_ring(entry, normal_color: str = BORDER_SUBTLE, focus_color: str = BORDER_GOLD_MUTED):
+    """Adds a subtle gold focus border highlight to a CTkEntry without replacing existing bindings."""
+    def _on_focus_in(_event=None):
+        try:
+            entry.configure(border_color=focus_color)
+        except Exception:
+            pass
+
+    def _on_focus_out(_event=None):
+        try:
+            entry.configure(border_color=normal_color)
+        except Exception:
+            pass
+
+    targets = [entry]
+    inner = getattr(entry, "_entry", None)
+    if inner is not None:
+        targets.append(inner)
+    for w in targets:
+        try:
+            w.bind("<FocusIn>", _on_focus_in, add="+")
+            w.bind("<FocusOut>", _on_focus_out, add="+")
+        except Exception:
+            pass
 
 
 class ExpressiveShapeButton(ctk.CTkFrame):

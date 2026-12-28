@@ -43,6 +43,7 @@ from ui.theme import (
     SURFACE_ELEVATED,
     SURFACE_HOVER,
     TEXT_DARK,
+    TEXT_MUTED,
     TEXT_PRIMARY,
     _apply_dark_titlebar,
     ui_font,
@@ -330,6 +331,7 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
                 text_color=ACCENT_YELLOW,
                 border_width=1,
                 border_color=BORDER_SUBTLE,
+                cursor="hand2",
                 command=self._switch_to_simple,
             ).pack(side="left", padx=(0, 8))
 
@@ -341,14 +343,20 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
             border_color=BORDER_SUBTLE,
         )
         version_pill.pack(side="left")
+        vp_inner = ctk.CTkFrame(version_pill, fg_color="transparent")
+        vp_inner.pack(padx=11, pady=3)
         ctk.CTkLabel(
-            version_pill,
-            text=f"{CURRENT_VERSION} • PattN",
+            vp_inner,
+            text=CURRENT_VERSION,
             font=ui_font(11, "bold"),
             text_color=ACCENT_YELLOW,
-            padx=11,
-            pady=3,
-        ).pack()
+        ).pack(side="left")
+        ctk.CTkLabel(
+            vp_inner,
+            text=" • PattN",
+            font=ui_font(11),
+            text_color=TEXT_MUTED,
+        ).pack(side="left")
 
         self.update_pill_btn = ctk.CTkButton(
             left_hdr,
@@ -360,6 +368,7 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
             hover_color=ACCENT_GREEN_HOVER,
             text_color=TEXT_DARK,
             corner_radius=13,
+            cursor="hand2",
             command=self.on_header_update_clicked,
         )
         if self.pending_app_update and self.pending_app_update.get("update_available"):
@@ -381,6 +390,7 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
             text_color=TEXT_PRIMARY,
             border_width=1,
             border_color=BORDER_SUBTLE,
+            cursor="hand2",
             command=self.toggle_language,
         )
         self.lang_toggle_btn.pack(side="right")
@@ -729,7 +739,7 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
         if hasattr(self, "status_card") and self.status_card.winfo_exists():
             self.status_card.configure(border_color=border_col)
         if hasattr(self, "status_dot") and self.status_dot.winfo_exists():
-            self.status_dot.configure(text_color=dot_col)
+            self.status_dot.configure(fg_color=dot_col)
         if hasattr(self, "status_label") and self.status_label.winfo_exists():
             if self.is_connected:
                 txt = tr("status_connected")

@@ -23,8 +23,11 @@ from ui.theme import (
     BORDER_GOLD_MUTED,
     BORDER_GREEN_MUTED,
     BORDER_HOVER,
+    BORDER_RED_MUTED,
     BORDER_SUBTLE,
     PROTO_BADGE_STYLES,
+    SCROLLBAR_HOVER,
+    SCROLLBAR_THUMB,
     SURFACE_CARD_ALT,
     SURFACE_COLOR,
     SURFACE_ELEVATED,
@@ -35,6 +38,7 @@ from ui.theme import (
     TEXT_SECONDARY,
     ui_font,
 )
+from ui.widgets import attach_focus_ring
 
 
 class ServersSubsMixin:
@@ -95,7 +99,7 @@ class ServersSubsMixin:
         nav_bar.pack(fill="x", pady=(12, 10))
 
         nav_inner = ctk.CTkFrame(nav_bar, fg_color="transparent")
-        nav_inner.pack(fill="x", padx=4, pady=4)
+        nav_inner.pack(fill="x", padx=5, pady=5)
 
         self._adv_tab_buttons = {}
         self._adv_tab_frames = {}
@@ -112,12 +116,13 @@ class ServersSubsMixin:
             btn = ctk.CTkButton(
                 nav_inner,
                 text=label,
-                height=34,
+                height=36,
                 corner_radius=10,
                 font=ui_font(12, "bold"),
                 fg_color="transparent",
                 hover_color=SURFACE_ELEVATED,
                 text_color=TEXT_SECONDARY,
+                cursor="hand2",
                 command=lambda k=key: self._select_adv_tab(k),
             )
             btn.pack(side="left", fill="x", expand=True, padx=2)
@@ -191,6 +196,7 @@ class ServersSubsMixin:
         )
         self.search_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.search_entry.bind("<KeyRelease>", lambda e: self._populate_servers_list())
+        attach_focus_ring(self.search_entry)
         self.attach_context_menu(self.search_entry)
 
         self.ping_all_btn = ctk.CTkButton(
@@ -218,7 +224,7 @@ class ServersSubsMixin:
             hover_color=ACCENT_RED_HOVER,
             text_color=ACCENT_RED,
             border_width=1,
-            border_color=ACCENT_RED,
+            border_color=BORDER_RED_MUTED,
             command=self.clear_all_servers,
         ).pack(side="left")
 
@@ -228,6 +234,8 @@ class ServersSubsMixin:
             corner_radius=12,
             border_width=1,
             border_color=BORDER_SUBTLE,
+            scrollbar_button_color=SCROLLBAR_THUMB,
+            scrollbar_button_hover_color=SCROLLBAR_HOVER,
         )
         self.servers_list_frame.pack(fill="both", expand=True, padx=2, pady=(0, 2))
         self._populate_servers_list()
@@ -263,7 +271,7 @@ class ServersSubsMixin:
             is_selected = disp == self.selected_server_label
 
             row_fg = ACCENT_GREEN_SOFT if is_active_conn else SURFACE_CARD_ALT
-            row_border = BORDER_GREEN_MUTED if is_active_conn else (BORDER_GOLD_MUTED if is_selected else "#26211A")
+            row_border = BORDER_GREEN_MUTED if is_active_conn else (BORDER_GOLD_MUTED if is_selected else BORDER_SUBTLE)
 
             row = ctk.CTkFrame(
                 self.servers_list_frame,
@@ -273,6 +281,9 @@ class ServersSubsMixin:
                 border_color=row_border,
             )
             row.pack(fill="x", pady=4, padx=4)
+            if not is_active_conn:
+                row.bind("<Enter>", lambda _e, r=row: r.configure(border_color=BORDER_HOVER))
+                row.bind("<Leave>", lambda _e, r=row, b=row_border: r.configure(border_color=b))
 
             proto = str(s.get("type") or "vless").lower()
             badge_bg, badge_fg, badge_txt = PROTO_BADGE_STYLES.get(
@@ -370,6 +381,7 @@ class ServersSubsMixin:
             placeholder_text_color=TEXT_MUTED,
         )
         self.new_sub_name_entry.pack(fill="x", padx=14, pady=(0, 8))
+        attach_focus_ring(self.new_sub_name_entry)
         self.attach_context_menu(self.new_sub_name_entry)
 
         url_row = ctk.CTkFrame(add_card, fg_color="transparent")
@@ -387,6 +399,7 @@ class ServersSubsMixin:
             placeholder_text_color=TEXT_MUTED,
         )
         self.new_sub_url_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        attach_focus_ring(self.new_sub_url_entry)
         self.attach_context_menu(self.new_sub_url_entry)
 
         ctk.CTkButton(
@@ -410,7 +423,7 @@ class ServersSubsMixin:
         ctk.CTkButton(
             btn_row,
             text=tr("btn_add_sub"),
-            height=34,
+            height=36,
             corner_radius=10,
             font=ui_font(12, "bold"),
             fg_color=ACCENT_YELLOW,
@@ -421,7 +434,7 @@ class ServersSubsMixin:
         ctk.CTkButton(
             btn_row,
             text=tr("btn_clipboard"),
-            height=34,
+            height=36,
             corner_radius=10,
             font=ui_font(12, "bold"),
             fg_color=SURFACE_ELEVATED,
@@ -434,7 +447,7 @@ class ServersSubsMixin:
         ctk.CTkButton(
             btn_row,
             text=tr("btn_file"),
-            height=34,
+            height=36,
             corner_radius=10,
             font=ui_font(12, "bold"),
             fg_color=SURFACE_ELEVATED,
@@ -490,7 +503,7 @@ class ServersSubsMixin:
             checkbox_width=18,
             checkbox_height=18,
             command=self._save_auto_sub_setting,
-        ).pack(anchor="w", padx=6, pady=(0, 8))
+        ).pack(anchor=self._anchor(), padx=6, pady=(0, 8))
 
         self.subs_list_frame = ctk.CTkScrollableFrame(
             self.tab_subs,
@@ -498,6 +511,8 @@ class ServersSubsMixin:
             corner_radius=12,
             border_width=1,
             border_color=BORDER_SUBTLE,
+            scrollbar_button_color=SCROLLBAR_THUMB,
+            scrollbar_button_hover_color=SCROLLBAR_HOVER,
         )
         self.subs_list_frame.pack(fill="both", expand=True, padx=2, pady=(0, 2))
         self.refresh_subscriptions_ui()
@@ -542,7 +557,7 @@ class ServersSubsMixin:
                 fg_color=SURFACE_CARD_ALT,
                 corner_radius=10,
                 border_width=1,
-                border_color="#26211A",
+                border_color=BORDER_SUBTLE,
             )
             row.pack(fill="x", pady=4, padx=4)
 
@@ -595,7 +610,7 @@ class ServersSubsMixin:
                 hover_color=ACCENT_RED_HOVER,
                 text_color=ACCENT_RED,
                 border_width=1,
-                border_color=ACCENT_RED,
+                border_color=BORDER_RED_MUTED,
                 command=lambda sid=s["id"], sname=s.get("name", "Sub"): self.delete_subscription(sid, sname),
             ).pack(side="right", padx=(4, 10), pady=10)
 

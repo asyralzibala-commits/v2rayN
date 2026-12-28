@@ -20,8 +20,13 @@ from ui.theme import (
     BORDER_GOLD_MUTED,
     BORDER_HOVER,
     BORDER_SUBTLE,
+    SCROLLBAR_HOVER,
+    SCROLLBAR_THUMB,
+    SURFACE_CARD_ALT,
+    SURFACE_COLOR,
     SURFACE_ELEVATED,
     SURFACE_HOVER,
+    SURFACE_WELL,
     TEXT_DARK,
     TEXT_MUTED,
     TEXT_PRIMARY,
@@ -29,13 +34,19 @@ from ui.theme import (
     mono_font,
     ui_font,
 )
+from ui.widgets import attach_focus_ring
 
 
 class SettingsToolsMixin:
     """Routing, Components & Updates, and Tools tabs."""
 
     def setup_routing_tab(self):
-        scroll = ctk.CTkScrollableFrame(self.tab_routing, fg_color="transparent")
+        scroll = ctk.CTkScrollableFrame(
+            self.tab_routing,
+            fg_color="transparent",
+            scrollbar_button_color=SCROLLBAR_THUMB,
+            scrollbar_button_hover_color=SCROLLBAR_HOVER,
+        )
         scroll.pack(fill="both", expand=True, padx=0, pady=0)
 
         # Card 1: Traffic Routing Mode
@@ -58,8 +69,16 @@ class SettingsToolsMixin:
 
         self.routing_var = ctk.StringVar(value=self.settings.get("routing_mode", "global"))
         for val, key in (("global", "routing_global"), ("bypass_iran", "routing_bypass_iran")):
-            ctk.CTkRadioButton(
+            opt_card = ctk.CTkFrame(
                 routing_card,
+                fg_color=SURFACE_CARD_ALT,
+                corner_radius=10,
+                border_width=1,
+                border_color=BORDER_SUBTLE,
+            )
+            opt_card.pack(fill="x", padx=16, pady=(0, 8))
+            ctk.CTkRadioButton(
+                opt_card,
                 text=tr(key),
                 variable=self.routing_var,
                 value=val,
@@ -69,9 +88,9 @@ class SettingsToolsMixin:
                 hover_color=ACCENT_YELLOW_HOVER,
                 border_color=BORDER_HOVER,
                 command=self._save_routing_settings,
-            ).pack(anchor="w", padx=18, pady=7)
+            ).pack(anchor=self._anchor(), padx=12, pady=9)
 
-        ctk.CTkFrame(routing_card, fg_color="transparent", height=10).pack()
+        ctk.CTkFrame(routing_card, fg_color="transparent", height=6).pack()
 
         # Card 2: Tunnel & Anti-Censorship
         tunnel_card = ctk.CTkFrame(
@@ -102,7 +121,9 @@ class SettingsToolsMixin:
             button_color=TEXT_PRIMARY,
             button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_routing_settings,
-        ).pack(anchor="w", padx=18, pady=8)
+        ).pack(anchor=self._anchor(), padx=18, pady=(4, 10))
+
+        ctk.CTkFrame(tunnel_card, height=1, fg_color=BORDER_SUBTLE, corner_radius=0).pack(fill="x", padx=16, pady=(0, 10))
 
         self.fragment_var = ctk.BooleanVar(value=bool(self.settings.get("enable_fragment", False)))
         ctk.CTkSwitch(
@@ -115,7 +136,7 @@ class SettingsToolsMixin:
             button_color=TEXT_PRIMARY,
             button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_routing_settings,
-        ).pack(anchor="w", padx=18, pady=(6, 8))
+        ).pack(anchor=self._anchor(), padx=18, pady=(2, 8))
 
         self._frag_preset_map = {
             tr("frag_preset_standard"): "standard",
@@ -129,7 +150,7 @@ class SettingsToolsMixin:
             cur_preset = "standard"
 
         preset_row = ctk.CTkFrame(tunnel_card, fg_color="transparent")
-        preset_row.pack(fill="x", padx=18, pady=(0, 8))
+        preset_row.pack(fill="x", padx=18, pady=(0, 10))
         ctk.CTkLabel(
             preset_row,
             text=tr("routing_fragment_preset_lbl"),
@@ -141,11 +162,14 @@ class SettingsToolsMixin:
             preset_row,
             values=list(self._frag_preset_map.keys()),
             variable=self.frag_preset_var,
+            height=34,
+            corner_radius=9,
             font=ui_font(12),
             fg_color=SURFACE_ELEVATED,
-            button_color=BORDER_HOVER,
-            button_hover_color=SURFACE_HOVER,
-            dropdown_fg_color=SURFACE_ELEVATED,
+            button_color=SURFACE_HOVER,
+            button_hover_color=BORDER_HOVER,
+            dropdown_fg_color=SURFACE_COLOR,
+            dropdown_hover_color=SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
             command=self._on_fragment_preset_change,
         )
@@ -180,11 +204,14 @@ class SettingsToolsMixin:
                 text_color=TEXT_PRIMARY,
             )
             entry.pack(fill="x")
-            entry.bind("<FocusOut>", lambda _e: self._save_routing_settings())
+            attach_focus_ring(entry)
+            entry.bind("<FocusOut>", lambda _e: self._save_routing_settings(), add="+")
             entry.bind("<Return>", lambda _e: self._save_routing_settings())
 
         if cur_preset == "custom":
-            self.frag_custom_row.pack(fill="x", padx=18, pady=(0, 8))
+            self.frag_custom_row.pack(fill="x", padx=18, pady=(0, 10))
+
+        ctk.CTkFrame(tunnel_card, height=1, fg_color=BORDER_SUBTLE, corner_radius=0).pack(fill="x", padx=16, pady=(2, 10))
 
         self.mux_var = ctk.BooleanVar(value=bool(self.settings.get("enable_mux", False)))
         ctk.CTkSwitch(
@@ -197,7 +224,7 @@ class SettingsToolsMixin:
             button_color=TEXT_PRIMARY,
             button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_routing_settings,
-        ).pack(anchor="w", padx=18, pady=(6, 6))
+        ).pack(anchor=self._anchor(), padx=18, pady=(2, 6))
 
         self.noise_var = ctk.BooleanVar(value=bool(self.settings.get("enable_noise", False)))
         ctk.CTkSwitch(
@@ -210,7 +237,7 @@ class SettingsToolsMixin:
             button_color=TEXT_PRIMARY,
             button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_routing_settings,
-        ).pack(anchor="w", padx=18, pady=(4, 14))
+        ).pack(anchor=self._anchor(), padx=18, pady=(4, 14))
 
         # Card 3: Aether Emergency Core (Cloudflare WARP / MASQUE)
         aether_card = ctk.CTkFrame(
@@ -270,11 +297,14 @@ class SettingsToolsMixin:
             mode_col,
             values=list(self._aether_mode_map.keys()),
             variable=self.aether_mode_var,
+            height=34,
+            corner_radius=9,
             font=ui_font(12),
             fg_color=SURFACE_ELEVATED,
-            button_color=BORDER_HOVER,
-            button_hover_color=SURFACE_HOVER,
-            dropdown_fg_color=SURFACE_ELEVATED,
+            button_color=SURFACE_HOVER,
+            button_hover_color=BORDER_HOVER,
+            dropdown_fg_color=SURFACE_COLOR,
+            dropdown_hover_color=SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
             command=lambda _v: self._save_routing_settings(),
         ).pack(fill="x")
@@ -293,11 +323,14 @@ class SettingsToolsMixin:
             scan_col,
             values=list(AETHER_SCAN_MODES),
             variable=self.aether_scan_var,
+            height=34,
+            corner_radius=9,
             font=ui_font(12),
             fg_color=SURFACE_ELEVATED,
-            button_color=BORDER_HOVER,
-            button_hover_color=SURFACE_HOVER,
-            dropdown_fg_color=SURFACE_ELEVATED,
+            button_color=SURFACE_HOVER,
+            button_hover_color=BORDER_HOVER,
+            dropdown_fg_color=SURFACE_COLOR,
+            dropdown_hover_color=SURFACE_HOVER,
             text_color=TEXT_PRIMARY,
             command=lambda _v: self._save_routing_settings(),
         ).pack(fill="x")
@@ -414,7 +447,12 @@ class SettingsToolsMixin:
         save_servers(self.data.get("url", ""), self.data.get("servers", []), settings=updates)
 
     def setup_components_tab(self):
-        scroll = ctk.CTkScrollableFrame(self.tab_components, fg_color="transparent")
+        scroll = ctk.CTkScrollableFrame(
+            self.tab_components,
+            fg_color="transparent",
+            scrollbar_button_color=SCROLLBAR_THUMB,
+            scrollbar_button_hover_color=SCROLLBAR_HOVER,
+        )
         scroll.pack(fill="both", expand=True, padx=0, pady=0)
 
         # Card 1: Core Components & PattN Engine
@@ -455,12 +493,12 @@ class SettingsToolsMixin:
             button_color=TEXT_PRIMARY,
             button_hover_color=ACCENT_YELLOW_HOVER,
             command=self._save_auto_comp_setting,
-        ).pack(anchor="w", padx=16, pady=(0, 10))
+        ).pack(anchor=self._anchor(), padx=16, pady=(0, 10))
 
         versions = self.updater.get_installed_component_versions()
         details_box = ctk.CTkFrame(
             comp_card,
-            fg_color="#0E0C0A",
+            fg_color=SURFACE_WELL,
             corner_radius=10,
             border_width=1,
             border_color=BORDER_SUBTLE,
@@ -483,7 +521,7 @@ class SettingsToolsMixin:
             text=status_txt,
             font=ui_font(11, "bold"),
             text_color=ACCENT_GREEN,
-            anchor="w",
+            anchor=self._anchor(),
         )
         self.comp_status_lbl.pack(fill="x", padx=16, pady=(0, 10))
 
@@ -554,7 +592,7 @@ class SettingsToolsMixin:
             text=tr("app_status_current", version=CURRENT_VERSION),
             font=ui_font(11, "bold"),
             text_color=TEXT_SECONDARY,
-            anchor="w",
+            anchor=self._anchor(),
         )
         self.app_update_status_lbl.pack(fill="x", padx=16, pady=(0, 8))
 
@@ -586,15 +624,18 @@ class SettingsToolsMixin:
         )
         self.check_app_btn.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
+        has_pending_update = bool(self.pending_app_update and self.pending_app_update.get("update_available"))
         self.upgrade_app_btn = ctk.CTkButton(
             btns,
             text=tr("btn_upgrade_app"),
             height=38,
             corner_radius=10,
             font=ui_font(12, "bold"),
-            fg_color=ACCENT_YELLOW,
-            hover_color=ACCENT_YELLOW_HOVER,
-            text_color=TEXT_DARK,
+            fg_color=ACCENT_YELLOW if has_pending_update else SURFACE_ELEVATED,
+            hover_color=ACCENT_YELLOW_HOVER if has_pending_update else SURFACE_HOVER,
+            text_color=TEXT_DARK if has_pending_update else TEXT_SECONDARY,
+            border_width=0 if has_pending_update else 1,
+            border_color=BORDER_SUBTLE,
             command=self.install_app_update_action,
         )
         self.upgrade_app_btn.pack(side="left", fill="x", expand=True)
@@ -646,6 +687,13 @@ class SettingsToolsMixin:
                 if self.check_app_btn.winfo_exists():
                     self.check_app_btn.configure(state="normal", text=tr("btn_check_app_updates"))
                 if res.get("update_available"):
+                    if hasattr(self, "upgrade_app_btn") and self.upgrade_app_btn.winfo_exists():
+                        self.upgrade_app_btn.configure(
+                            fg_color=ACCENT_YELLOW,
+                            hover_color=ACCENT_YELLOW_HOVER,
+                            text_color=TEXT_DARK,
+                            border_width=0,
+                        )
                     if messagebox.askyesno(
                         tr("dialog_update_avail_title"),
                         tr("dialog_update_avail_msg", latest=res["latest_version"], changelog=res["changelog"]),
@@ -705,7 +753,9 @@ class SettingsToolsMixin:
             wraplength=600,
             justify=self._justify(),
             anchor=self._anchor(),
-        ).pack(fill="x", padx=16, pady=(0, 16))
+        ).pack(fill="x", padx=16, pady=(0, 14))
+
+        ctk.CTkFrame(card, height=1, fg_color=BORDER_SUBTLE, corner_radius=0).pack(fill="x", padx=16, pady=(0, 14))
 
         ctk.CTkButton(
             card,

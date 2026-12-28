@@ -14,6 +14,7 @@ from ui.theme import (
     BG_DARK,
     BORDER_GOLD_MUTED,
     BORDER_GREEN_MUTED,
+    BORDER_HOVER,
     BORDER_SUBTLE,
     SURFACE_COLOR,
     SURFACE_ELEVATED,
@@ -25,7 +26,7 @@ from ui.theme import (
     _apply_dark_titlebar,
     ui_font,
 )
-from ui.widgets import ExpressiveShapeButton
+from ui.widgets import ExpressiveShapeButton, attach_focus_ring
 
 
 class SimpleViewMixin:
@@ -104,24 +105,27 @@ class SimpleViewMixin:
         )
         self.advanced_btn.pack(pady=(0, 4))
 
-        # Hero area fills the remaining space above bottom_bar
+        # Hero area fills the remaining space above bottom_bar with centered vertical balance
         hero_area = ctk.CTkFrame(stack, fg_color=BG_DARK)
         hero_area.pack(side="top", fill="both", expand=True)
 
+        hero_inner = ctk.CTkFrame(hero_area, fg_color=BG_DARK)
+        hero_inner.pack(expand=True)
+
         # 1. Top Circular Anita Gold Medallion (swaps to emerald ring/glow when connected)
         logo_img = self.img_logo_medallion_connected if self.is_connected else self.img_logo_medallion
-        self.logo_lbl = ctk.CTkLabel(hero_area, text="", image=logo_img, fg_color="transparent")
-        self.logo_lbl.pack(pady=(8, 4))
+        self.logo_lbl = ctk.CTkLabel(hero_inner, text="", image=logo_img, fg_color="transparent")
+        self.logo_lbl.pack(pady=(4, 4))
 
-        # 2. Letter-spaced wordmark
+        # 2. Clean crisp wordmark
         ctk.CTkLabel(
-            hero_area,
-            text="A N I T A   V P N",
+            hero_inner,
+            text="ANITA VPN",
             font=ui_font(12, "bold"),
-            text_color=TEXT_MUTED,
-        ).pack(pady=(0, 6))
+            text_color=TEXT_SECONDARY,
+        ).pack(pady=(0, 8))
 
-        # 3. Sleek Status Pill Card (dot + crisp label)
+        # 3. Sleek Status Pill Card (vector circular dot + crisp label)
         border_col, dot_col, status_color = self._status_visual_state()
         status_key = "status_connected" if self.is_connected else ("status_connecting" if self.is_connecting else "status_disconnected")
         status_text = tr(status_key)
@@ -129,7 +133,7 @@ class SimpleViewMixin:
             status_text = f"{status_text} • {tr('status_low_speed_badge')}"
 
         self.status_card = ctk.CTkFrame(
-            hero_area,
+            hero_inner,
             fg_color=SURFACE_COLOR,
             corner_radius=18,
             border_width=1,
@@ -138,13 +142,14 @@ class SimpleViewMixin:
         self.status_card.pack(pady=(0, 4))
 
         pill_inner = ctk.CTkFrame(self.status_card, fg_color="transparent")
-        pill_inner.pack(padx=18, pady=5)
+        pill_inner.pack(padx=18, pady=6)
 
-        self.status_dot = ctk.CTkLabel(
+        self.status_dot = ctk.CTkFrame(
             pill_inner,
-            text="●",
-            font=ui_font(13, "bold"),
-            text_color=dot_col,
+            width=9,
+            height=9,
+            corner_radius=5,
+            fg_color=dot_col,
         )
         self.status_dot.pack(side="left", padx=(0, 8))
 
@@ -158,12 +163,12 @@ class SimpleViewMixin:
 
         # 4. Secondary status readout
         self.status_sublabel = ctk.CTkLabel(
-            hero_area,
+            hero_inner,
             text=self._format_simple_sub_status(),
             font=ui_font(12),
             text_color=TEXT_SECONDARY,
         )
-        self.status_sublabel.pack(pady=(2, 10))
+        self.status_sublabel.pack(pady=(2, 12))
 
         # 5. Hero Scalloped Starburst Connect Button
         btn_text = tr("btn_disconnect") if self.is_connected else (tr("btn_cancel") if self.is_connecting else tr("btn_connect"))
@@ -171,7 +176,7 @@ class SimpleViewMixin:
         star_hov = self.img_star_connected_hover if self.is_connected else self.img_star_hover
 
         self.connect_btn = ExpressiveShapeButton(
-            hero_area,
+            hero_inner,
             text=btn_text,
             image=star_img,
             hover_image=star_hov,
@@ -181,7 +186,7 @@ class SimpleViewMixin:
             text_color=TEXT_DARK,
             command=self.toggle_connection,
         )
-        self.connect_btn.pack(pady=(2, 6))
+        self.connect_btn.pack(pady=(2, 4))
 
         if self.is_connecting:
             self._start_starburst_animation()
@@ -297,6 +302,7 @@ class SimpleViewMixin:
             placeholder_text_color=TEXT_MUTED,
         )
         self.modal_url_entry.pack(fill="x", padx=14, pady=(0, 10))
+        attach_focus_ring(self.modal_url_entry)
         self.attach_context_menu(self.modal_url_entry)
 
         quick_btns = ctk.CTkFrame(import_card, fg_color="transparent")
@@ -387,8 +393,8 @@ class SimpleViewMixin:
             font=ui_font(12),
             dropdown_font=ui_font(12),
             fg_color=SURFACE_ELEVATED,
-            button_color="#2E2715",
-            button_hover_color="#3E341A",
+            button_color=SURFACE_HOVER,
+            button_hover_color=BORDER_HOVER,
             text_color=TEXT_PRIMARY,
             dropdown_fg_color=SURFACE_COLOR,
             dropdown_hover_color=SURFACE_HOVER,
@@ -396,6 +402,8 @@ class SimpleViewMixin:
             command=self.on_sub_dropdown_changed,
         )
         self.sub_dropdown.pack(fill="x", padx=14, pady=(0, 12))
+
+        ctk.CTkFrame(picker_card, height=1, fg_color=BORDER_SUBTLE, corner_radius=0).pack(fill="x", padx=14, pady=(0, 10))
 
         node_head = ctk.CTkFrame(picker_card, fg_color="transparent")
         node_head.pack(fill="x", padx=14, pady=(0, 5))
@@ -442,8 +450,8 @@ class SimpleViewMixin:
             font=ui_font(12),
             dropdown_font=ui_font(12),
             fg_color=SURFACE_ELEVATED,
-            button_color="#2E2715",
-            button_hover_color="#3E341A",
+            button_color=SURFACE_HOVER,
+            button_hover_color=BORDER_HOVER,
             text_color=TEXT_PRIMARY,
             dropdown_fg_color=SURFACE_COLOR,
             dropdown_hover_color=SURFACE_HOVER,
