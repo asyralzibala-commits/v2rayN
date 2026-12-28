@@ -27,13 +27,15 @@ Whenever starting work in the `ANITAVPN` repository root (`asyralzibala-commits/
    - Never force-push `master` without explicit user confirmation.
 
 3. **Build, Test & Release Commands:**
-   - **Anita VPN Skin (`anita-ui/`, v3.1.1 — Material 3 Expressive UI + PattN Engine):**
+   - **Anita VPN Skin (`anita-ui/`, Material 3 Expressive UI + PattN Engine):**
+     - Version single source of truth: `anita-ui/VERSION` (read by `core/version.py` and `.github/workflows/build-anita-windows.yml`, passed via `/DAppVersion` to `installer.iss`).
+     - Structure: `anita-ui/main.py` (app shell + VPN lifecycle), `anita-ui/ui/` (`theme.py`, `widgets.py`, `simple_view.py`, `servers_subs_mixin.py`, `settings_tools_mixin.py`), and `anita-ui/core/` (including `version.py`, `downloader.py`, `self_update.py`, `updater.py`).
      - Engine source: `patterniha/PattN` (`8.0.6-P51`), bundled under `patten/` (`PattN.exe`, `xray.exe`, `sing-box.exe`, `aether.exe`, `mihomo.exe`, `geoip.dat`, `geosite.dat`).
      - Python unit tests:
        ```bash
        PYTHONPATH=anita-ui python -m unittest discover -s anita-ui/tests -v
        ```
-     - Windows CI/Release build: `.github/workflows/build-anita-windows.yml` (builds `AnitaVPN_Portable_v3.1.1.zip` & `AnitaVPN_Setup_v3.1.1.exe`; dispatch with `publish_release=true` to publish a GitHub Release).
+     - Windows CI/Release build: `.github/workflows/build-anita-windows.yml` (builds `AnitaVPN_Portable_v<VERSION>.zip` & `AnitaVPN_Setup_v<VERSION>.exe`; dispatch with `publish_release=true` to publish a GitHub Release).
    - **Upstream C# Solution (`v2rayN/`):**
      - **SDK:** `.NET 10 SDK` (`net10.0`; Windows WPF requires Windows SDK `net10.0-windows10.0.19041.0`).
      - **Tests:**

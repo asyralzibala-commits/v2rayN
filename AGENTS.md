@@ -28,11 +28,12 @@ Device-agnostic repository instructions for Antigravity and compatible coding ag
   - `v2rayN/v2rayN` — Windows WPF UI client.
   - `v2rayN/v2rayN.Desktop` — cross-platform Avalonia UI client (Windows/Linux/macOS).
   - `v2rayN/AmazTool`, `v2rayN/GlobalHotKeys`, `v2rayN/ServiceLib.Tests`, `v2rayN/ServiceLib.UdpTest`.
-- **Anita VPN Skin (`anita-ui/`, v3.1.1 — Material 3 Expressive UI + PattN Engine):**
-  - Python + CustomTkinter desktop wrapper/skin (`anita-ui/main.py`, `anita-ui/core/`, `anita-ui/core/shapes.py`, `anita-ui/assets/`).
+- **Anita VPN Skin (`anita-ui/`, Material 3 Expressive UI + PattN Engine):**
+  - Single source of truth for app version: `anita-ui/VERSION` (read by `anita-ui/core/version.py` and `.github/workflows/build-anita-windows.yml`, which also passes `/DAppVersion` to `installer.iss`).
+  - Python + CustomTkinter desktop wrapper/skin (`anita-ui/main.py`, `anita-ui/ui/` view/theme/widget modules: `theme.py`, `widgets.py`, `simple_view.py`, `servers_subs_mixin.py`, `settings_tools_mixin.py`, plus `anita-ui/core/` including `version.py`, `downloader.py`, `self_update.py`, `updater.py`, `shapes.py`, and `anita-ui/assets/`).
   - Underlying engine & component auto-updater switched from `2dust/v2rayN` to [`patterniha/PattN`](https://github.com/patterniha/PattN) (`8.0.6-P51`), bundled under `patten/` (`PattN.exe`, `xray.exe`, `sing-box.exe`, `aether.exe`, `mihomo.exe`, `geoip.dat`, `geosite.dat`).
   - Tests: `PYTHONPATH=anita-ui python -m unittest discover -s anita-ui/tests -v`.
-  - Windows CI & packaging: `.github/workflows/build-anita-windows.yml` builds `AnitaVPN_Portable_v3.1.1.zip` and `AnitaVPN_Setup_v3.1.1.exe` (PyInstaller + Inno Setup + bundled `PattN-windows-64.zip`).
+  - Windows CI & packaging: `.github/workflows/build-anita-windows.yml` builds `AnitaVPN_Portable_v<VERSION>.zip` and `AnitaVPN_Setup_v<VERSION>.exe` (PyInstaller + Inno Setup + bundled `PattN-windows-64.zip`).
 - **Verification & Releases:**
   - .NET tests: `dotnet test --project ./v2rayN/ServiceLib.Tests -c Release` (requires `.NET 10 SDK`; also runs automatically in `.github/workflows/test.yml`).
   - Anita VPN Windows releases: `.github/workflows/build-anita-windows.yml` (manual `publish_release` option publishes `Anita VPN v3.x.x`).

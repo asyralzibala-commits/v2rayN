@@ -13,9 +13,11 @@
 > As of `v3.1.1`, the **Anita VPN** Python/CustomTkinter skin in `anita-ui/` features a **Material 3 Expressive** dark/gold UI (`core/shapes.py`) and targets [`patterniha/PattN`](https://github.com/patterniha/PattN) (`8.0.6-P51`) as its bundled engine and upstream auto-update source. Windows Portable & Setup installers are built automatically via `.github/workflows/build-anita-windows.yml` (PyInstaller + Inno Setup + `PattN-windows-64.zip`).
 
 ## 2. Key Modules
-- `anita-ui/` — **Anita VPN Desktop Skin (`v3.1.1`, Material 3 Expressive UI + PattN Engine):**
-  - `main.py` — CustomTkinter GUI (Expressive Simple View with circular logo medallion, squircle config/link picker modal, rotating scalloped starburst Connect button, pinched hourglass Advanced button + 5-tab Advanced View, EN/FA toggle, TLS Fragment & TUN/Proxy toggles, tray icon).
-  - `core/` — `shapes.py`, `paths.py`, `i18n.py`, `subscription.py`, `vpn.py` (Xray + Sing-box 1.12+ TUN + Hysteria2/TUIC direct + TLS Fragment + diagnostics), `updater.py` (`patterniha/PattN`), `ping.py`, `admin.py`.
+- `anita-ui/` — **Anita VPN Desktop Skin (Material 3 Expressive UI + PattN Engine):**
+  - `VERSION` — Single source of truth for the Anita VPN version (loaded by `core/version.py` and `.github/workflows/build-anita-windows.yml`).
+  - `main.py` — Slim app shell (`AnitaVPNApp`), tray icon, language/view switching, VPN connection lifecycle, and self-update install trigger.
+  - `ui/` — Modular UI package: `theme.py` (Obsidian & Gold tokens, fonts, DWM titlebar), `widgets.py` (`ExpressiveShapeButton`), `simple_view.py` (`SimpleViewMixin` + config picker modal), `servers_subs_mixin.py` (`ServersSubsMixin` — Advanced nav, Servers & Subscriptions tabs), `settings_tools_mixin.py` (`SettingsToolsMixin` — Routing, Components & Tools tabs).
+  - `core/` — `version.py`, `downloader.py` (`SmartDownloader` + safe zip extraction), `self_update.py` (PowerShell/CMD updater script builders), `updater.py` (`patterniha/PattN` & self-updater orchestration), `shapes.py`, `paths.py`, `i18n.py`, `subscription.py`, `vpn.py` (Xray + Sing-box 1.12+ TUN + Hysteria2/TUIC direct + TLS Fragment + diagnostics), `ping.py`, `admin.py`.
   - `assets/` — Brand icons and logos (`logo.png`, `app.ico`, previews).
   - `tests/test_core.py` — Unit tests (`PYTHONPATH=anita-ui python -m unittest discover -s anita-ui/tests -v`).
   - `AnitaVPN.spec`, `installer.iss`, `requirements.txt` — PyInstaller & Inno Setup packaging.

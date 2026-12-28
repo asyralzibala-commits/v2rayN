@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from core import i18n, paths, ping, shapes, subscription, updater, vpn
+from core import downloader, i18n, paths, ping, self_update, shapes, subscription, updater, version, vpn
 
 
 class TestSubscriptionParser(unittest.TestCase):
@@ -716,35 +716,64 @@ class TestExpressiveShapes(unittest.TestCase):
         self.assertEqual(pp.size, (392, 108))
         assert_transparent_corners(pp)
 
+    def test_version_single_source_and_modular_exports(self):
+        version_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "VERSION")
+        self.assertTrue(os.path.isfile(version_file), "anita-ui/VERSION must exist")
+        with open(version_file, "r", encoding="utf-8-sig") as f:
+            file_ver = f.read().strip().lstrip("vV")
+        self.assertTrue(file_ver)
+        self.assertEqual(version.VERSION_NUMBER, file_ver)
+        self.assertEqual(version.APP_VERSION, f"v{file_ver}")
+        self.assertEqual(version.CURRENT_VERSION, version.APP_VERSION)
+        self.assertEqual(updater.CURRENT_VERSION, version.APP_VERSION)
+        self.assertIs(downloader.SmartDownloader, updater.SmartDownloader)
+        self.assertIn("ANITA_TARGET_VERSION", self_update.build_updater_ps1_script())
+        self.assertIn("ANITA_UPDATER_PS1", self_update.build_updater_cmd_script())
+
     def test_main_ast_regressions(self):
-        """AST checks on main.py: valid syntax, no CTkTabview, no compound='center', os._exit(0) after launch."""
-        main_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "main.py")
-        with open(main_path, "r", encoding="utf-8") as f:
-            tree = ast.parse(f.read(), filename=main_path)
+        """AST checks across main.py and ui/*.py: valid syntax, no CTkTabview, no compound='center', os._exit(0) after launch."""
+        anita_dir = os.path.dirname(os.path.dirname(__file__))
+        main_path = os.path.join(anita_dir, "main.py")
+        ui_dir = os.path.join(anita_dir, "ui")
+        ui_files = [
+            os.path.join(ui_dir, name)
+            for name in sorted(os.listdir(ui_dir))
+            if name.endswith(".py")
+        ]
+        self.assertTrue(ui_files, "anita-ui/ui package must contain module files")
+
+        main_tree = None
+        for py_path in [main_path] + ui_files:
+            with open(py_path, "r", encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=py_path)
+            if py_path == main_path:
+                main_tree = tree
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    func_name = ""
+                    if isinstance(node.func, ast.Attribute):
+                        func_name = node.func.attr
+                    elif isinstance(node.func, ast.Name):
+                        func_name = node.func.id
+                    self.assertNotEqual(
+                        func_name,
+                        "CTkTabview",
+                        f"CTkTabview in {os.path.basename(py_path)}:{node.lineno} must not be used (use pill nav bar)",
+                    )
+                    if func_name == "CTkButton":
+                        for kw in node.keywords:
+                            if kw.arg == "compound" and isinstance(kw.value, ast.Constant):
+                                self.assertNotEqual(
+                                    kw.value.value,
+                                    "center",
+                                    f"CTkButton in {os.path.basename(py_path)}:{node.lineno} must not use compound='center'",
+                                )
 
         install_fn = None
-        for node in ast.walk(tree):
+        for node in ast.walk(main_tree):
             if isinstance(node, ast.FunctionDef) and node.name == "install_app_update_action":
                 install_fn = node
-            if isinstance(node, ast.Call):
-                func_name = ""
-                if isinstance(node.func, ast.Attribute):
-                    func_name = node.func.attr
-                elif isinstance(node.func, ast.Name):
-                    func_name = node.func.id
-                self.assertNotEqual(
-                    func_name,
-                    "CTkTabview",
-                    f"CTkTabview at line {node.lineno} must not be used (use pill nav bar)",
-                )
-                if func_name == "CTkButton":
-                    for kw in node.keywords:
-                        if kw.arg == "compound" and isinstance(kw.value, ast.Constant):
-                            self.assertNotEqual(
-                                kw.value.value,
-                                "center",
-                                f"CTkButton at line {node.lineno} must not use compound='center'",
-                            )
+                break
 
         self.assertIsNotNone(install_fn, "install_app_update_action not found in main.py")
         launch_line = None

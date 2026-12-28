@@ -7,6 +7,7 @@ block_cipher = None
 ctk_datas = collect_data_files("customtkinter")
 datas = ctk_datas + [
     ("assets", "assets"),
+    ("VERSION", "."),
 ]
 
 a = Analysis(
