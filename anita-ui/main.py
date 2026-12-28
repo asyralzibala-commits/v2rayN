@@ -631,6 +631,20 @@ class AnitaVPNApp(SimpleViewMixin, ServersSubsMixin, SettingsToolsMixin, ctk.CTk
             self.open_config_picker_modal()
             return
 
+        if self.vpn.is_patten_running():
+            should_close = messagebox.askyesno(
+                tr("dialog_patten_running_title"),
+                tr("dialog_patten_running_msg"),
+            )
+            if not should_close:
+                return
+            if not self.vpn.close_patten():
+                messagebox.showwarning(
+                    tr("dialog_patten_running_title"),
+                    tr("dialog_patten_close_failed_msg"),
+                )
+                return
+
         # Cancel any prior attempt cleanly before starting a new connection (including explicit_server switch)
         self._cancel_event.set()
         self._conn_gen += 1

@@ -1099,6 +1099,50 @@ class TestExpressiveShapes(unittest.TestCase):
         self.assertIsNotNone(exit_line, "os._exit(0) not called in install_app_update_action")
         self.assertGreater(exit_line, launch_line, "os._exit(0) must be called after launch_update_installer")
 
+    def test_patten_running_prompt_and_helpers(self):
+        mgr = vpn.VPNManager(register_atexit=False)
+
+        with patch("core.vpn.sys.platform", "win32"), patch("core.vpn.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(stdout="PattN.exe                    1234 Console                    1     50,000 K\n")
+            self.assertTrue(mgr.is_patten_running())
+            mock_run.return_value = MagicMock(stdout="INFO: No tasks are running which match the specified criteria.\n")
+            self.assertFalse(mgr.is_patten_running())
+
+        with patch("core.vpn.sys.platform", "win32"), \
+             patch("core.vpn.subprocess.run") as mock_run, \
+             patch("core.vpn.time.sleep"), \
+             patch.object(mgr, "is_patten_running", return_value=False):
+            self.assertTrue(mgr.close_patten())
+            mock_run.assert_called_once()
+            args, _ = mock_run.call_args
+            self.assertEqual(args[0], ["taskkill", "/IM", "PattN.exe", "/T", "/F"])
+
+        for lang in ("en", "fa"):
+            i18n.set_language(lang)
+            for key in (
+                "dialog_patten_running_title",
+                "dialog_patten_running_msg",
+                "dialog_patten_close_failed_msg",
+            ):
+                self.assertNotEqual(i18n.tr(key), key, f"Missing i18n key {key} for {lang}")
+
+        main_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "main.py")
+        with open(main_path, "r", encoding="utf-8") as f:
+            src = f.read()
+        tree = ast.parse(src, filename=main_path)
+        toggle_fn = next(
+            (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "toggle_connection"),
+            None,
+        )
+        self.assertIsNotNone(toggle_fn, "toggle_connection not found in main.py")
+        called_attrs = {
+            n.func.attr
+            for n in ast.walk(toggle_fn)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+        }
+        self.assertIn("is_patten_running", called_attrs)
+        self.assertIn("close_patten", called_attrs)
+
 
 if __name__ == "__main__":
     unittest.main()

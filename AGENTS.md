@@ -37,4 +37,4 @@ Device-agnostic repository instructions for Antigravity and compatible coding ag
 - **Verification & Releases:**
   - .NET tests: `dotnet test --project ./v2rayN/ServiceLib.Tests -c Release` (requires `.NET 10 SDK`; also runs automatically in `.github/workflows/test.yml`).
   - Anita VPN Windows releases: `.github/workflows/build-anita-windows.yml` (manual `publish_release` option publishes `Anita VPN v3.x.x`).
-  - Legacy upstream C# builds: `.github/workflows/build-all.yml` and `package-*.sh`. Current target/release: `v3.1.1` (Material 3 Expressive UI + PattN Engine).
+  - Legacy upstream C# builds: `.github/workflows/build-all.yml` and `package-*.sh`. Current target/release: defined in `anita-ui/VERSION` (currently `v3.2.1`, Material 3 Expressive UI + PattN Engine).

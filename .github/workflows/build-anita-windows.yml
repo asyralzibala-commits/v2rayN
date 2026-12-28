@@ -21,6 +21,10 @@ on:
         required: false
         type: boolean
         default: false
+      release_notes:
+        description: "Optional GitHub Release notes"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -157,13 +161,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = $env:VERSION
+          $notes = "${{ github.event.inputs.release_notes }}".Trim()
+          if (-not $notes) {
+            $notes = "Anita VPN $tag (PattN $env:PATTEN_TAG Engine)"
+          }
           $exists = gh release view $tag --repo ${{ github.repository }} 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag `
               "anita-ui/release/AnitaVPN_Portable_$tag.zip" `
               "anita-ui/release/AnitaVPN_Setup_$tag.exe" `
               --title "Anita VPN $tag (PattN Engine)" `
-              --notes "Anita VPN ${tag} - adds native Aether Emergency Core support (MASQUE, GOOL, MiM, WireGuard with verified scanner modes, --peer, --noize, --h3/--h2, and --fragment bridged through Sing-box TUN/System Proxy), configurable TLS Fragment presets (Standard, Aggressive, Extreme, Custom), Xray Mux & UDP Noise toggles (auto-skipping Mux on Vision flow), raw Xray JSON config passthrough, and automatic subscription/server sync into full PattN's guiConfigs/guiNDB.db. Built with the Obsidian & Gold Material 3 Expressive UI, reliable one-shot self-updater, and patterniha/PattN ($env:PATTEN_TAG) engine." `
+              --notes $notes `
               --repo ${{ github.repository }}
           } else {
             gh release upload $tag `

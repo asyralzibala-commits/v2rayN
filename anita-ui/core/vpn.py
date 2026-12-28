@@ -1191,6 +1191,39 @@ class VPNManager:
         with self._lock:
             return self._stop_unlocked()
 
+    def is_patten_running(self) -> bool:
+        """Returns True if the full PattN GUI application (PattN.exe) is currently running."""
+        if sys.platform != "win32":
+            return False
+        try:
+            res = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq PattN.exe", "/NH"],
+                capture_output=True,
+                text=True,
+                creationflags=CREATE_NO_WINDOW,
+                timeout=5,
+            )
+            return "pattn.exe" in (res.stdout or "").lower()
+        except Exception:
+            return False
+
+    def close_patten(self) -> bool:
+        """Closes PattN.exe and its child process tree."""
+        if sys.platform != "win32":
+            return True
+        try:
+            subprocess.run(
+                ["taskkill", "/IM", "PattN.exe", "/T", "/F"],
+                capture_output=True,
+                text=True,
+                creationflags=CREATE_NO_WINDOW,
+                timeout=8,
+            )
+            time.sleep(0.4)
+            return not self.is_patten_running()
+        except Exception:
+            return False
+
     def launch_advanced_patten(self, data: dict = None):
         """Syncs Anita configs into PattN's guiNDB.db and launches the full bundled PattN GUI."""
         patten_bin = get_bin_path("PattN.exe")
