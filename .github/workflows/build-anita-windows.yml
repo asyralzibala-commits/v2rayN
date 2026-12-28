@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (e.g. v3.1.1)"
+        description: "Optional override version tag (defaults to anita-ui/VERSION)"
         required: false
-        default: "v3.1.1"
+        default: ""
       patten_tag:
         description: "patterniha/PattN release tag to bundle"
         required: false
@@ -29,7 +29,6 @@ jobs:
   build-windows:
     runs-on: windows-latest
     env:
-      VERSION: ${{ github.event.inputs.version || 'v3.1.1' }}
       PATTEN_TAG: ${{ github.event.inputs.patten_tag || '8.0.6-P51' }}
 
     steps:
@@ -51,18 +50,19 @@ jobs:
       - name: Normalize & inject release version
         shell: pwsh
         run: |
-          $tag = "v" + $env:VERSION.TrimStart("v")
-          $verNum = $tag.TrimStart("v")
-          "VERSION=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $updaterPath = "anita-ui/core/updater.py"
-          $content = Get-Content -Path $updaterPath -Raw -Encoding utf8
-          $updated = $content -replace 'CURRENT_VERSION = "v?[^"]+"', "CURRENT_VERSION = `"$tag`""
-          if ($updated -ne $content) {
-            Set-Content -Path $updaterPath -Value $updated -NoNewline -Encoding utf8
-            Write-Host "Injected CURRENT_VERSION = $tag into updater.py"
+          $versionFile = "anita-ui/VERSION"
+          $inputVer = "${{ github.event.inputs.version }}".Trim()
+          if ($inputVer) {
+            $raw = $inputVer
           } else {
-            Write-Host "CURRENT_VERSION already matches $tag"
+            $raw = (Get-Content -Path $versionFile -Raw -Encoding utf8).Trim()
           }
+          $verNum = $raw.TrimStart("v", "V")
+          if (-not $verNum) { throw "Resolved version is empty" }
+          $tag = "v$verNum"
+          Set-Content -Path $versionFile -Value "$verNum`n" -NoNewline -Encoding utf8
+          "VERSION=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using release version $tag ($versionFile = $verNum)"
 
       - name: Run unit tests
         run: |
@@ -79,6 +79,7 @@ jobs:
         run: |
           Copy-Item -Path "anita-ui/assets" -Destination "anita-ui/dist/AnitaVPN/assets" -Recurse -Force
           Copy-Item -Path "anita-ui/assets/app.ico" -Destination "anita-ui/dist/AnitaVPN/app.ico" -Force
+          Copy-Item -Path "anita-ui/VERSION" -Destination "anita-ui/dist/AnitaVPN/VERSION" -Force
 
       - name: Download & bundle PattN engine
         shell: pwsh
